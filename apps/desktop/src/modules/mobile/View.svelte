@@ -19,9 +19,11 @@
     type MobileSoundDisplayPatch,
     type MobileTimelineEntry,
     type MobileToolsStatus,
+    type MobileVirtualMicStatus,
   } from '../../lib/ipc';
   import DisplayGamingTab from './DisplayGamingTab.svelte';
   import HomeTab from './HomeTab.svelte';
+  import MicStudioTab from './MicStudioTab.svelte';
   import Modals from './Modals.svelte';
   import PowerTabs from './PowerTabs.svelte';
   import SubTabs from './SubTabs.svelte';
@@ -31,6 +33,7 @@
   const TABS: { id: MobileTab; label: string; icon: string }[] = [
     { id: 'home', label: 'Home', icon: 'home' },
     { id: 'webcam', label: 'Webcam', icon: 'video' },
+    { id: 'mic', label: 'Mic', icon: 'mic' },
     { id: 'display', label: 'Display', icon: 'monitor' },
     { id: 'messages', label: 'Messages', icon: 'message' },
     { id: 'calls', label: 'Calls', icon: 'phone' },
@@ -50,6 +53,7 @@
   let devices = $state<MobileDevice[]>([]);
   let selectedSerial = $state<string | null>(null);
   let snapshot = $state<MobileSnapshot | null>(null);
+  let micStatus = $state<MobileVirtualMicStatus | null>(null);
   let timeline = $state<MobileTimelineEntry[]>([]);
   let modal = $state<'none' | 'pair' | 'sound' | 'timeline' | 'commands' | 'capture'>('none');
   let captured = $state<MobileCapturedImage | null>(null);
@@ -92,11 +96,13 @@
   async function refreshAll(silent = false) {
     if (!silent) refreshing = true;
     try {
-      let [t, devs, tl] = await Promise.all([
+      let [t, devs, tl, ms] = await Promise.all([
         mobileIpc.toolsStatus(),
         mobileIpc.devices().catch(() => []),
         mobileIpc.timeline(40).catch(() => []),
+        mobileIpc.micStatus().catch(() => micStatus),
       ]);
+      micStatus = ms;
       // On first load, if tools are ready and no phone is connected yet, quietly auto-reconnect known/mDNS Wi-Fi phones.
       if (!autoTried && t.adb_found && devs.filter((d) => d.state === 'device').length === 0) {
         autoTried = true;
@@ -272,10 +278,21 @@
     if (!activeDevice || activeDevice.state !== 'device') return;
     try {
       const active = await mobileIpc.micToggle(activeDevice.serial, next);
-      showNotice(active ? 'Phone microphone stream active' : 'Phone microphone stopped');
+      micStatus = await mobileIpc.micStatus().catch(() => micStatus);
+      const micTarget = micStatus?.mic_name || micStatus?.device_name;
+      showNotice(
+        active
+          ? micTarget
+            ? `Virtual mic active → select "${micTarget}" in Discord, OBS or Zoom`
+            : 'Virtual phone microphone active'
+          : 'Virtual phone microphone stopped',
+      );
       await refreshAll(true);
     } catch (e) {
       showError(String(e));
+      if (String(e).toLowerCase().includes('virtual microphone driver')) {
+        tab = 'mic';
+      }
     }
   }
 
@@ -414,6 +431,7 @@
     { id: 'find', label: 'Find phone', hint: 'Wake, unmute and ring your phone', icon: 'bell-ring' },
     { id: 'camera', label: 'Continuity Camera', hint: 'Open camera on phone and pull the photo here', icon: 'camera' },
     { id: 'webcam-studio', label: 'Open Webcam Studio', hint: '4K/60fps/120fps, multi-lens, H.265/AV1, USB UVC & OBS', icon: 'video' },
+    { id: 'mic-studio', label: 'Open Virtual Mic Studio', hint: 'Route phone microphone to VB-Cable / virtual mic driver with gain & noise gate', icon: 'mic' },
     { id: 'virtual-display', label: 'Open Virtual Display & Gaming', hint: 'Second monitor, Desktop mode & UHID Keyboard/Mouse/Gamepad', icon: 'monitor' },
     { id: 'webcam', label: 'Phone as webcam', hint: 'Quick-start your phone camera (Android 12+)', icon: 'video' },
     { id: 'mic', label: 'Phone as microphone', hint: 'Stream phone microphone audio to this computer', icon: 'mic' },
@@ -437,6 +455,7 @@
       case 'find': void findPhone(); break;
       case 'camera': void continuityCamera(); break;
       case 'webcam-studio': tab = 'webcam'; break;
+      case 'mic-studio': tab = 'mic'; break;
       case 'virtual-display': tab = 'display'; break;
       case 'webcam': void toggleWebcam('back'); break;
       case 'mic': void toggleMic(!(snapshot?.controls.mic_active ?? false)); break;
@@ -594,10 +613,12 @@
       <HomeTab
         device={activeDevice}
         {snapshot}
+        {micStatus}
         {timeline}
         {busyAction}
         onMirror={() => void runMirror()}
         onOpenAppPicker={() => (tab = 'apps')}
+        onOpenMicStudio={() => (tab = 'mic')}
         onSendFiles={() => void sendFiles()}
         onOpenSavedFolder={() => void openSavedFolder()}
         onSendClipboard={() => void sendClipboard()}
@@ -621,6 +642,8 @@
       <WebcamStudioTab
         device={activeDevice}
         webcamActive={snapshot?.controls.webcam_active ?? false}
+        {micStatus}
+        onOpenMicStudio={() => (tab = 'mic')}
         onRefresh={() => void refreshAll(true)}
         onOpenPair={() => (modal = 'pair')}
         onGoWireless={async () => {
@@ -633,6 +656,15 @@
             showError(String(e));
           }
         }}
+        onNotice={showNotice}
+        onError={showError}
+      />
+    {:else if tab === 'mic'}
+      <MicStudioTab
+        device={activeDevice}
+        bind:status={micStatus}
+        onRefresh={() => void refreshAll(true)}
+        onOpenPair={() => (modal = 'pair')}
         onNotice={showNotice}
         onError={showError}
       />

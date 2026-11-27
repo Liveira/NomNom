@@ -34,7 +34,7 @@ fn now() -> i64 {
 pub struct MobileState {
     installing: AtomicBool,
     audio_proc: Mutex<Option<(String, Child)>>,
-    mic_proc: Mutex<Option<(String, Child)>>,
+    pub mic_bridge: crate::mobile_mic::MicBridgeState,
     webcam_proc: Mutex<Option<(String, Child)>>,
     rec_proc: Mutex<Option<(String, PathBuf, Child)>>,
     qr_cancel: Mutex<Option<Arc<AtomicBool>>>,
@@ -43,7 +43,7 @@ pub struct MobileState {
     dismissed_keys: Mutex<HashSet<String>>,
 }
 
-fn stop_child(mut c: Child) {
+pub(crate) fn stop_child(mut c: Child) {
     let _ = c.kill();
     let _ = c.wait();
 }
@@ -74,7 +74,8 @@ impl MobileState {
                 flag.store(true, Ordering::SeqCst);
             }
         }
-        for slot in [&self.audio_proc, &self.mic_proc, &self.webcam_proc] {
+        self.mic_bridge.stop();
+        for slot in [&self.audio_proc, &self.webcam_proc] {
             if let Ok(mut g) = slot.lock() {
                 if let Some((_, c)) = g.take() {
                     stop_child(c);
@@ -466,7 +467,7 @@ pub struct CapturedImage {
     pub data_url: String,
 }
 
-fn hidden_cmd(bin: &Path) -> Command {
+pub(crate) fn hidden_cmd(bin: &Path) -> Command {
     let mut cmd = Command::new(bin);
     cmd.stdin(Stdio::null());
     #[cfg(windows)]
@@ -477,13 +478,13 @@ fn hidden_cmd(bin: &Path) -> Command {
     cmd
 }
 
-fn locate_adb(state: &AppState) -> CmdResult<PathBuf> {
+pub(crate) fn locate_adb(state: &AppState) -> CmdResult<PathBuf> {
     state.tools.locate(Tool::Adb).ok_or_else(|| {
         "ADB is not installed yet. Click Install Android tools to download ADB and scrcpy.".into()
     })
 }
 
-fn locate_scrcpy(state: &AppState) -> CmdResult<PathBuf> {
+pub(crate) fn locate_scrcpy(state: &AppState) -> CmdResult<PathBuf> {
     state.tools.locate(Tool::Scrcpy).ok_or_else(|| {
         "scrcpy is not installed yet. Click Install Android tools to download ADB and scrcpy."
             .into()
@@ -1134,7 +1135,7 @@ fn shell_single_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn record_timeline(
+pub(crate) fn record_timeline(
     state: &AppState,
     app: &AppHandle,
     device_id: &str,
@@ -1419,7 +1420,7 @@ pub async fn mob_snapshot(
         .map(|g| g.clone())
         .unwrap_or_default();
     let audio_forwarding = is_child_alive(&state.mobile.audio_proc, &serial);
-    let mic_active = is_child_alive(&state.mobile.mic_proc, &serial);
+    let mic_active = state.mobile.mic_bridge.is_active_for(&serial);
     let webcam_active = is_child_alive(&state.mobile.webcam_proc, &serial);
     let recording_active = state
         .mobile
@@ -3267,50 +3268,31 @@ pub async fn mob_mic_toggle(
     enabled: bool,
 ) -> CmdResult<bool> {
     if !enabled {
-        if let Ok(mut g) = state.mobile.mic_proc.lock() {
-            if let Some((_, c)) = g.take() {
-                stop_child(c);
-            }
-        }
+        state.mobile.mic_bridge.stop();
+        let _ = app.emit(
+            "mobile://mic-level",
+            crate::mobile_mic::MicLevelEvent {
+                active: false,
+                rms_db: -96.0,
+                peak: 0.0,
+                gated: false,
+                clipping: false,
+            },
+        );
         return Ok(false);
     }
-    if is_child_alive(&state.mobile.mic_proc, &serial) {
+    if state.mobile.mic_bridge.is_active_for(&serial) {
         return Ok(true);
     }
-    if let Ok(mut g) = state.mobile.mic_proc.lock() {
-        if let Some((_, c)) = g.take() {
-            stop_child(c);
-        }
-    }
-    let scrcpy = locate_scrcpy(&state)?;
-    let adb = locate_adb(&state)?;
-    let mut cmd = hidden_cmd(&scrcpy);
-    if let Some(parent) = scrcpy.parent() {
-        cmd.current_dir(parent);
-    }
-    cmd.env("ADB", &adb)
-        .arg("-s")
-        .arg(&serial)
-        .arg("--no-video")
-        .arg("--no-control")
-        .arg("--audio-source=mic")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Couldn't start phone microphone stream (Android 11+): {e}"))?;
-    *state.mobile.mic_proc.lock().unwrap() = Some((serial.clone(), child));
-    record_timeline(
-        &state,
+    let status = crate::mobile_mic::start_bridge(
         &app,
-        &serial,
-        &serial,
-        "audio",
-        "Phone as microphone",
-        "Streaming phone mic audio to this computer",
-    );
-    Ok(true)
+        &state,
+        serial,
+        crate::mobile_mic::MicStartOptions::default(),
+        false,
+    )
+    .await?;
+    Ok(status.active)
 }
 
 #[tauri::command]
@@ -4433,6 +4415,7 @@ pub async fn mob_webcam_pro(
                 stop_child(c);
             }
         }
+        state.mobile.mic_bridge.stop_if_webcam_owned();
         return Ok(false);
     }
     // Restart cleanly if already active so new settings take effect immediately.
@@ -4509,8 +4492,11 @@ pub async fn mob_webcam_pro(
         cmd.arg(format!("--capture-orientation={spec}"));
     }
 
-    if opts.audio_mic.unwrap_or(false) {
-        cmd.arg("--audio-source=mic");
+    // Route phone microphone through the Virtual Microphone Bridge (never raw speakers) when enabled.
+    let want_virtual_mic = opts.audio_mic.unwrap_or(false);
+    let record_with_mic = want_virtual_mic && opts.record.unwrap_or(false);
+    if record_with_mic {
+        cmd.arg("--audio-source=mic").arg("--no-audio-playback");
     } else {
         cmd.arg("--no-audio");
     }
@@ -4543,6 +4529,19 @@ pub async fn mob_webcam_pro(
         .spawn()
         .map_err(|e| format!("Couldn't start Webcam Studio: {e}"))?;
     *state.mobile.webcam_proc.lock().unwrap() = Some((serial.clone(), child));
+
+    if want_virtual_mic && !state.mobile.mic_bridge.is_any_active() {
+        let _ = crate::mobile_mic::start_bridge(
+            &app,
+            &state,
+            serial.clone(),
+            crate::mobile_mic::MicStartOptions::default(),
+            true,
+        )
+        .await;
+    } else if !want_virtual_mic {
+        state.mobile.mic_bridge.stop_if_webcam_owned();
+    }
 
     let detail = format!(
         "{} · {} fps · {}",

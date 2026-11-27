@@ -1952,6 +1952,59 @@ export interface MobileCapturedImage {
   name: string;
   data_url: string;
 }
+export interface MobileVirtualMicEndpoint {
+  id: string;
+  name: string;
+  mic_name: string | null;
+  driver: string;
+  kind: 'virtual_mic' | 'virtual_other' | 'speaker' | string;
+  recommended: boolean;
+}
+export interface MobileVirtualMicStatus {
+  platform: 'windows' | 'linux' | string;
+  active: boolean;
+  serial: string | null;
+  device_id: string | null;
+  device_name: string | null;
+  mic_name: string | null;
+  source: string;
+  muted: boolean;
+  gain_pct: number;
+  noise_gate_db: number;
+  monitor_enabled: boolean;
+  has_virtual_driver: boolean;
+  driver_installing: boolean;
+  endpoints: MobileVirtualMicEndpoint[];
+  capture_mics: string[];
+  last_error: string | null;
+}
+export interface MobileMicStartOptions {
+  deviceId?: string;
+  source?: string;
+  gainPct?: number;
+  noiseGateDb?: number;
+  muted?: boolean;
+  monitorEnabled?: boolean;
+  allowSpeakerFallback?: boolean;
+}
+export interface MobileMicLivePatch {
+  muted?: boolean;
+  gainPct?: number;
+  noiseGateDb?: number;
+  monitorEnabled?: boolean;
+}
+export interface MobileMicLevelEvent {
+  active: boolean;
+  rms_db: number;
+  peak: number;
+  gated: boolean;
+  clipping: boolean;
+}
+export interface MobileMicDriverProgress {
+  stage: string;
+  done: number;
+  total: number | null;
+}
 
 export const mobileIpc = {
   toolsStatus: () => invoke<MobileToolsStatus>('mob_tools_status'),
@@ -2027,6 +2080,14 @@ export const mobileIpc = {
     invoke<string>('mob_uninstall_app', { serial, package: pkg }),
   micToggle: (serial: string, enabled: boolean) =>
     invoke<boolean>('mob_mic_toggle', { serial, enabled }),
+  micStatus: () => invoke<MobileVirtualMicStatus>('mob_mic_status'),
+  micStart: (serial: string, options?: MobileMicStartOptions) =>
+    invoke<MobileVirtualMicStatus>('mob_mic_start', { serial, options }),
+  micStop: () => invoke<MobileVirtualMicStatus>('mob_mic_stop'),
+  micTune: (patch: MobileMicLivePatch) =>
+    invoke<MobileVirtualMicStatus>('mob_mic_tune', { patch }),
+  micInstallDriver: () => invoke<string>('mob_mic_install_driver'),
+  micOpenSound: () => invoke<void>('mob_mic_open_sound'),
   recordToggle: (serial: string, enabled: boolean) =>
     invoke<string | null>('mob_record_toggle', { serial, enabled }),
   swipe: (
@@ -2099,4 +2160,14 @@ export function onMobileWifiPair(
   handler: (ev: MobileWifiPairEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<MobileWifiPairEvent>('mobile://wifi-pair', (e) => handler(e.payload));
+}
+export function onMobileMicLevel(
+  handler: (ev: MobileMicLevelEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<MobileMicLevelEvent>('mobile://mic-level', (e) => handler(e.payload));
+}
+export function onMobileMicDriverProgress(
+  handler: (ev: MobileMicDriverProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<MobileMicDriverProgress>('mobile://mic-driver-progress', (e) => handler(e.payload));
 }

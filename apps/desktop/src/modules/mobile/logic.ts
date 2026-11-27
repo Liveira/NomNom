@@ -3,6 +3,7 @@ import type { MobileSms } from '../../lib/ipc';
 export type MobileTab =
   | 'home'
   | 'webcam'
+  | 'mic'
   | 'display'
   | 'messages'
   | 'calls'

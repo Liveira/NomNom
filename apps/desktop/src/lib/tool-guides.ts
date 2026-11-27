@@ -125,6 +125,7 @@ export const TOOL_GUIDES: Record<string, Omit<GuideEntry, 'id' | 'title' | 'icon
     tips: [
       'Already on USB? Click Go Wireless in the top bar to switch to Wi-Fi and unplug the cable.',
       'In Webcam Studio, use the Wi-Fi 1080p60 preset + smoothing buffer for smooth wireless calls, or OBS Virtual Camera / Linux v4l2loopback for Discord and Zoom.',
+      'In Mic (Virtual Mic Studio), route your phone microphone straight to VB-Cable (1-click installer on Windows) or native NomNom Phone Mic on Linux, with live gain, noise gate and mute.',
       'In Display, launch an independent Virtual Display or enable UHID Keyboard/Mouse/Gamepad for low-latency PC gaming.',
     ],
   },

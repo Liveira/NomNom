@@ -51,7 +51,21 @@ blake3 = "1"
 
 [target.'cfg(windows)'.dependencies]
 nomnom-win = { path = "../../../crates/nomnom-win" }
-windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Globalization", "Win32_System_Time"] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Globalization",
+    "Win32_System_Time",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_Media_Audio",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(not(windows))'.dependencies]
 nomnom-linux = { path = "../../../crates/nomnom-linux" }

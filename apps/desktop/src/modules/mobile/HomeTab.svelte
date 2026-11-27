@@ -6,6 +6,7 @@
     MobileNotification,
     MobileSnapshot,
     MobileTimelineEntry,
+    MobileVirtualMicStatus,
   } from '../../lib/ipc';
   import PhoneMockup from './PhoneMockup.svelte';
   import {
@@ -18,10 +19,12 @@
   let {
     device,
     snapshot,
+    micStatus,
     timeline,
     busyAction,
     onMirror,
     onOpenAppPicker,
+    onOpenMicStudio,
     onSendFiles,
     onOpenSavedFolder,
     onSendClipboard,
@@ -43,10 +46,12 @@
   }: {
     device: MobileDevice | null;
     snapshot: MobileSnapshot | null;
+    micStatus: MobileVirtualMicStatus | null;
     timeline: MobileTimelineEntry[];
     busyAction: string;
     onMirror: () => void;
     onOpenAppPicker: () => void;
+    onOpenMicStudio: () => void;
     onSendFiles: () => void;
     onOpenSavedFolder: () => void;
     onSendClipboard: () => void;
@@ -518,17 +523,31 @@
         />
       </div>
 
-      <div class="speaker-row">
-        <span class="sp-label">
-          <Icon name="mic" size={16} />
-          <span>Phone as microphone</span>
-        </span>
-        <Switch
-          checked={controls.mic_active}
-          disabled={!connected}
-          label="Phone as microphone"
-          onchange={(v) => onMicToggle(v)}
-        />
+      <div class="speaker-row mic-row">
+        <div class="sp-col">
+          <span class="sp-label">
+            <Icon name="mic" size={16} />
+            <span>Phone as microphone</span>
+          </span>
+          <button class="mic-route-link" onclick={onOpenMicStudio}>
+            {#if micStatus?.has_virtual_driver}
+              <span translate="no">→ {micStatus.mic_name || micStatus.device_name || 'Virtual mic'}</span>
+            {:else}
+              <span>Install virtual mic driver</span>
+            {/if}
+          </button>
+        </div>
+        <div class="mic-acts">
+          <button class="mic-cfg-btn" title="Configure Virtual Mic" aria-label="Configure Virtual Mic" onclick={onOpenMicStudio}>
+            <Icon name="sliders" size={14} />
+          </button>
+          <Switch
+            checked={controls.mic_active}
+            disabled={!connected}
+            label="Phone as microphone"
+            onchange={(v) => onMicToggle(v)}
+          />
+        </div>
       </div>
     </section>
 
@@ -1128,6 +1147,48 @@
     padding-top: 10px;
     margin-top: 8px;
     border-top: 1px solid var(--border);
+  }
+  .sp-col {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .mic-route-link {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--accent-text);
+    font-size: 11px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mic-route-link:hover {
+    text-decoration: underline;
+  }
+  .mic-acts {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .mic-cfg-btn {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xs);
+    background: var(--surface-2);
+    color: var(--text-2);
+    cursor: pointer;
+  }
+  .mic-cfg-btn:hover {
+    background: var(--surface-3);
+    color: var(--text);
   }
   .face-pill {
     border: 1px solid var(--border);

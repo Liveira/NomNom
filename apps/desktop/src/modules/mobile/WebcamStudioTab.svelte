@@ -6,12 +6,15 @@
     mobileIpc,
     type MobileCameraCatalog,
     type MobileDevice,
+    type MobileVirtualMicStatus,
     type MobileWebcamProOptions,
   } from '../../lib/ipc';
 
   let {
     device,
     webcamActive,
+    micStatus,
+    onOpenMicStudio,
     onRefresh,
     onOpenPair,
     onGoWireless,
@@ -20,6 +23,8 @@
   }: {
     device: MobileDevice | null;
     webcamActive: boolean;
+    micStatus: MobileVirtualMicStatus | null;
+    onOpenMicStudio: () => void;
     onRefresh: () => void;
     onOpenPair: () => void;
     onGoWireless: () => Promise<void>;
@@ -407,7 +412,14 @@
         <Switch checked={highSpeed} label="High-speed sensor mode" onchange={(v) => (highSpeed = v)} />
       </div>
       <div class="tg-item">
-        <span>Include phone microphone</span>
+        <div>
+          <span>Route phone mic to virtual driver</span>
+          <button class="mic-inline-link" onclick={onOpenMicStudio}>
+            {micStatus?.has_virtual_driver
+              ? `→ ${micStatus.mic_name || micStatus.device_name}`
+              : 'Configure virtual mic driver'}
+          </button>
+        </div>
         <Switch checked={audioMic} label="Include phone microphone" onchange={(v) => (audioMic = v)} />
       </div>
       <div class="tg-item">
@@ -561,6 +573,11 @@
     padding: 7px 10px; border-radius: var(--radius-s); background: var(--surface-2); border: 1px solid var(--border);
     font-size: 12.5px; font-weight: 500;
   }
+  .mic-inline-link {
+    display: block; margin-top: 2px; padding: 0; border: 0; background: none;
+    color: var(--accent-text); font-size: 11px; font-weight: 600; cursor: pointer; text-align: left;
+  }
+  .mic-inline-link:hover { text-decoration: underline; }
 
   .bridge-card {
     display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--radius-m);

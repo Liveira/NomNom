@@ -26,6 +26,7 @@ mod launcher;
 mod memory;
 mod mini;
 mod mobile;
+mod mobile_mic;
 mod modules;
 mod monitor;
 mod notes;
