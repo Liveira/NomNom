@@ -39,7 +39,7 @@
   let driverProgress = $state<MobileMicDriverProgress | null>(null);
 
   let selectedDeviceId = $state('');
-  let source = $state('mic-voice-communication');
+  let source = $state('mic');
   let gainPct = $state(100);
   let noiseGateDb = $state(-90);
   let muted = $state(false);
@@ -82,7 +82,7 @@
         st.endpoints.find((e) => e.kind === 'virtual_other');
       if (first) selectedDeviceId = first.id;
     }
-    source = st.source || 'mic-voice-communication';
+    source = st.source || 'mic';
     gainPct = st.gain_pct;
     noiseGateDb = st.noise_gate_db;
     muted = st.muted;
@@ -372,12 +372,17 @@
 
       <label>
         <span>Phone microphone profile</span>
-        <select bind:value={source}>
-          <option value="mic-voice-communication">Voice Call (Echo Cancel &amp; AGC)</option>
-          <option value="mic">Standard Microphone</option>
-          <option value="mic-unprocessed">Studio Raw (Unprocessed)</option>
-          <option value="mic-camcorder">Camcorder (Directional)</option>
-          <option value="mic-voice-recognition">Voice Recognition (Clean Speech)</option>
+        <select
+          bind:value={source}
+          onchange={() => {
+            if (active && serial && !busy) void startOrRestart();
+          }}
+        >
+          <option value="mic">Natural Mic (Recommended — Clear &amp; Full Range)</option>
+          <option value="mic-camcorder">Far-Field / Desk (Camcorder — Max Sensitivity)</option>
+          <option value="mic-voice-recognition">Clean Speech (Voice Recognition)</option>
+          <option value="mic-voice-communication">Close-Talk Phone Call (Heavy Noise Filter)</option>
+          <option value="mic-unprocessed">Studio Raw (Unprocessed Low Gain)</option>
         </select>
       </label>
     </div>
@@ -392,7 +397,7 @@
         <input
           type="range"
           min="0"
-          max="250"
+          max="300"
           step="5"
           value={gainPct}
           oninput={(e) => void tuneLive({ gainPct: Number((e.currentTarget as HTMLInputElement).value) })}

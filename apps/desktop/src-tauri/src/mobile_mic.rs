@@ -14,6 +14,8 @@
 use crate::mobile::{hidden_cmd, locate_adb, locate_scrcpy, record_timeline, stop_child};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::collections::VecDeque;
 use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -28,7 +30,8 @@ type CmdResult<T> = Result<T, String>;
 
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u16 = 2;
-const BYTES_PER_FRAME: usize = 4; // stereo i16
+const BYTES_PER_FRAME: usize = 4; // incoming stereo i16 LE from scrcpy-server
+const FLOATS_PER_FRAME: usize = 2; // stereo f32 internal ring buffer / WASAPI float32
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VirtualMicEndpoint {
@@ -151,7 +154,9 @@ impl Default for MicBridgeState {
             driver_installing: AtomicBool::new(false),
             last_error: Arc::new(Mutex::new(None)),
             preferred_device_id: Mutex::new(None),
-            preferred_source: Mutex::new("mic-voice-communication".to_string()),
+            // Standard Android `mic` preserves full 48kHz room sensitivity and natural fidelity;
+            // `mic-voice-communication` activates narrowband close-talk telephony filtering on many phones.
+            preferred_source: Mutex::new("mic".to_string()),
         }
     }
 }
@@ -199,13 +204,13 @@ impl MicBridgeState {
 }
 
 fn sanitize_source(raw: Option<&str>) -> &'static str {
-    match raw.unwrap_or("mic-voice-communication") {
-        "mic" => "mic",
-        "mic-unprocessed" => "mic-unprocessed",
+    match raw.unwrap_or("mic") {
         "mic-camcorder" => "mic-camcorder",
+        "mic-voice-communication" => "mic-voice-communication",
+        "mic-unprocessed" => "mic-unprocessed",
         "mic-voice-recognition" => "mic-voice-recognition",
         "voice-performance" => "voice-performance",
-        _ => "mic-voice-communication",
+        _ => "mic",
     }
 }
 
@@ -230,16 +235,20 @@ struct DspMetrics {
     clipping: bool,
 }
 
-/// Processes interleaved stereo 16-bit LE PCM frames in-place.
-/// Applies mute, gain with smooth soft-clipping, and an envelope noise gate.
+/// Processes interleaved stereo 16-bit LE PCM into clean stereo f32 samples (and writes back i16
+/// bytes when `write_back_i16` is true for Linux `pacat`).
+/// At 100% gain with noise gate off and unmuted, audio passes through untouched without distortion.
 fn process_pcm_chunk(
     bytes: &mut [u8],
+    out_f32: &mut Vec<f32>,
+    write_back_i16: bool,
     muted: bool,
     gain_pct: u32,
     noise_gate_db: i32,
     dsp: &mut DspState,
 ) -> DspMetrics {
     let frames = bytes.len() / BYTES_PER_FRAME;
+    out_f32.clear();
     if frames == 0 {
         return DspMetrics {
             rms_db: -96.0,
@@ -248,9 +257,13 @@ fn process_pcm_chunk(
             clipping: false,
         };
     }
+    out_f32.reserve(frames * FLOATS_PER_FRAME);
 
     if muted {
-        bytes[..frames * BYTES_PER_FRAME].fill(0);
+        if write_back_i16 {
+            bytes[..frames * BYTES_PER_FRAME].fill(0);
+        }
+        out_f32.resize(frames * FLOATS_PER_FRAME, 0.0);
         dsp.gate_gain = 0.0;
         return DspMetrics {
             rms_db: -96.0,
@@ -262,22 +275,49 @@ fn process_pcm_chunk(
 
     let gain = (gain_pct.min(300) as f32) / 100.0;
     let gate_enabled = noise_gate_db > -88;
+    let transparent = !gate_enabled && gain_pct == 100;
+
+    if transparent {
+        dsp.gate_gain = 1.0;
+        let mut sum_sq: f64 = 0.0;
+        let mut out_peak: f32 = 0.0;
+        for f in 0..frames {
+            let off = f * BYTES_PER_FRAME;
+            let l = (i16::from_le_bytes([bytes[off], bytes[off + 1]]) as f32) / 32768.0;
+            let r = (i16::from_le_bytes([bytes[off + 2], bytes[off + 3]]) as f32) / 32768.0;
+            out_f32.push(l);
+            out_f32.push(r);
+            out_peak = out_peak.max(l.abs().max(r.abs()));
+            sum_sq += (l as f64) * (l as f64) + (r as f64) * (r as f64);
+        }
+        let rms = (sum_sq / ((frames * 2) as f64)).sqrt() as f32;
+        let rms_db = if rms > 1e-5 {
+            (20.0 * rms.log10()).clamp(-96.0, 0.0)
+        } else {
+            -96.0
+        };
+        return DspMetrics {
+            rms_db,
+            peak: out_peak.clamp(0.0, 1.0),
+            gated: false,
+            clipping: out_peak >= 0.99,
+        };
+    }
+
     let gate_thresh = if gate_enabled {
         10.0_f32.powf((noise_gate_db as f32) / 20.0)
     } else {
         0.0
     };
 
-    // First compute chunk pre-gate peak (after gain) for clean envelope response.
+    // Compute chunk pre-gate peak (after gain) for clean envelope response.
     let mut sum_sq: f64 = 0.0;
     let mut raw_peak: f32 = 0.0;
     for f in 0..frames {
         let off = f * BYTES_PER_FRAME;
-        let l = i16::from_le_bytes([bytes[off], bytes[off + 1]]) as f32 / 32768.0;
-        let r = i16::from_le_bytes([bytes[off + 2], bytes[off + 3]]) as f32 / 32768.0;
-        let al = (l * gain).abs();
-        let ar = (r * gain).abs();
-        raw_peak = raw_peak.max(al.max(ar));
+        let l = (i16::from_le_bytes([bytes[off], bytes[off + 1]]) as f32) / 32768.0;
+        let r = (i16::from_le_bytes([bytes[off + 2], bytes[off + 3]]) as f32) / 32768.0;
+        raw_peak = raw_peak.max((l * gain).abs().max((r * gain).abs()));
     }
 
     let target_gate = if !gate_enabled || raw_peak >= gate_thresh {
@@ -286,11 +326,11 @@ fn process_pcm_chunk(
         0.0_f32
     };
     let gated = gate_enabled && target_gate == 0.0;
-    // Fast attack (~5ms), smooth release (~90ms) per frame at 48 kHz.
+    // Fast attack (~5ms), smooth release (~95ms) per frame at 48 kHz.
     let alpha = if target_gate > dsp.gate_gain {
         0.008_f32
     } else {
-        0.00045_f32
+        0.00042_f32
     };
 
     let mut out_peak: f32 = 0.0;
@@ -299,33 +339,37 @@ fn process_pcm_chunk(
     for f in 0..frames {
         dsp.gate_gain += (target_gate - dsp.gate_gain) * alpha;
         let off = f * BYTES_PER_FRAME;
-        let l0 = i16::from_le_bytes([bytes[off], bytes[off + 1]]) as f32 / 32768.0;
-        let r0 = i16::from_le_bytes([bytes[off + 2], bytes[off + 3]]) as f32 / 32768.0;
+        let l0 = (i16::from_le_bytes([bytes[off], bytes[off + 1]]) as f32) / 32768.0;
+        let r0 = (i16::from_le_bytes([bytes[off + 2], bytes[off + 3]]) as f32) / 32768.0;
 
         let mut l = l0 * gain * dsp.gate_gain;
         let mut r = r0 * gain * dsp.gate_gain;
 
-        // Smooth soft-clipper above 0.92 to prevent harsh digital clipping at high boost.
-        if l.abs() > 0.92 {
+        // Smooth knee limiter only above 0.95 so normal speech remains completely linear.
+        if l.abs() > 0.95 {
             clipping = true;
-            l = l.tanh();
+            l = l.signum() * (0.95 + 0.05 * ((l.abs() - 0.95) / 0.05).tanh());
         }
-        if r.abs() > 0.92 {
+        if r.abs() > 0.95 {
             clipping = true;
-            r = r.tanh();
+            r = r.signum() * (0.95 + 0.05 * ((r.abs() - 0.95) / 0.05).tanh());
         }
 
+        out_f32.push(l);
+        out_f32.push(r);
         out_peak = out_peak.max(l.abs().max(r.abs()));
         sum_sq += (l as f64) * (l as f64) + (r as f64) * (r as f64);
 
-        let li = (l.clamp(-1.0, 1.0) * 32767.0) as i16;
-        let ri = (r.clamp(-1.0, 1.0) * 32767.0) as i16;
-        let lb = li.to_le_bytes();
-        let rb = ri.to_le_bytes();
-        bytes[off] = lb[0];
-        bytes[off + 1] = lb[1];
-        bytes[off + 2] = rb[0];
-        bytes[off + 3] = rb[1];
+        if write_back_i16 {
+            let li = (l.clamp(-1.0, 1.0) * 32767.0) as i16;
+            let ri = (r.clamp(-1.0, 1.0) * 32767.0) as i16;
+            let lb = li.to_le_bytes();
+            let rb = ri.to_le_bytes();
+            bytes[off] = lb[0];
+            bytes[off + 1] = lb[1];
+            bytes[off + 2] = rb[0];
+            bytes[off + 3] = rb[1];
+        }
     }
 
     let rms = (sum_sq / ((frames * 2) as f64)).sqrt() as f32;
@@ -365,7 +409,9 @@ fn classify_endpoints(
     for (id, name) in renders {
         let lower = name.to_lowercase();
 
-        let (driver, kind, recommended, mic_name) = if lower.contains("vb-audio")
+        let (driver, kind, recommended, mic_name) = if lower.contains("cable in 16ch") {
+            ("vb-cable", "virtual_other", false, None)
+        } else if lower.contains("vb-audio")
             && (lower.contains("cable input")
                 || lower.contains("cable-a input")
                 || lower.contains("cable-b input")
@@ -849,45 +895,51 @@ fn remove_adb_forward(adb: &Path, serial: &str, port: u16) -> std::io::Result<()
 
 #[cfg(windows)]
 mod platform_sink {
-    use super::{BYTES_PER_FRAME, CHANNELS, SAMPLE_RATE};
+    use super::{CHANNELS, FLOATS_PER_FRAME, SAMPLE_RATE};
+    use std::collections::VecDeque;
     use windows::core::PCWSTR;
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
-        MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-        AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX, WAVE_FORMAT_PCM,
+        ISimpleAudioVolume, MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
         COINIT_MULTITHREADED,
     };
 
+    const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
+    const FLOAT_BLOCK_ALIGN: u16 = (FLOATS_PER_FRAME * std::mem::size_of::<f32>()) as u16; // 8 bytes
+
     struct WasapiOut {
         client: IAudioClient,
         render: IAudioRenderClient,
         buf_frames: u32,
+        last_l: f32,
+        last_r: f32,
     }
 
     impl WasapiOut {
         fn open_device(device: &IMMDevice) -> Result<Self, String> {
-            // SAFETY: standard WASAPI shared-mode PCM render initialization with autoconvert.
+            // SAFETY: standard WASAPI shared-mode float32 render initialization with autoconvert.
             unsafe {
                 let client: IAudioClient = device
                     .Activate(CLSCTX_ALL, None)
                     .map_err(|e| format!("Couldn't open Windows audio device: {e}"))?;
                 let wfx = WAVEFORMATEX {
-                    wFormatTag: WAVE_FORMAT_PCM as u16,
+                    wFormatTag: WAVE_FORMAT_IEEE_FLOAT,
                     nChannels: CHANNELS,
                     nSamplesPerSec: SAMPLE_RATE,
-                    nAvgBytesPerSec: SAMPLE_RATE * (BYTES_PER_FRAME as u32),
-                    nBlockAlign: BYTES_PER_FRAME as u16,
-                    wBitsPerSample: 16,
+                    nAvgBytesPerSec: SAMPLE_RATE * (FLOAT_BLOCK_ALIGN as u32),
+                    nBlockAlign: FLOAT_BLOCK_ALIGN,
+                    wBitsPerSample: 32,
                     cbSize: 0,
                 };
                 let flags =
                     AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-                // 80 ms shared buffer (100ns units) keeps latency low while absorbing Wi-Fi jitter.
+                // 200 ms shared buffer avoids underruns and never chops incoming Wi-Fi/USB bursts.
                 client
-                    .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 800_000, 0, &wfx, None)
+                    .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &wfx, None)
                     .map_err(|e| format!("Couldn't initialize WASAPI stream: {e}"))?;
                 let buf_frames = client
                     .GetBufferSize()
@@ -895,6 +947,22 @@ mod platform_sink {
                 let render: IAudioRenderClient = client
                     .GetService()
                     .map_err(|e| format!("Couldn't acquire WASAPI render client: {e}"))?;
+
+                // Ensure Windows app-session volume on the virtual cable is 100% and unmuted.
+                if let Ok(vol) = client.GetService::<ISimpleAudioVolume>() {
+                    let _ = vol.SetMasterVolume(1.0, std::ptr::null());
+                    let _ = vol.SetMute(false, std::ptr::null());
+                }
+
+                // Pre-fill 20 ms of silence before Start() so the virtual cable opens click-free.
+                let prime = (SAMPLE_RATE / 50).min(buf_frames);
+                if prime > 0 {
+                    if let Ok(ptr) = render.GetBuffer(prime) {
+                        std::ptr::write_bytes(ptr, 0, (prime as usize) * (FLOAT_BLOCK_ALIGN as usize));
+                        let _ = render.ReleaseBuffer(prime, 0);
+                    }
+                }
+
                 client
                     .Start()
                     .map_err(|e| format!("Couldn't start WASAPI playback: {e}"))?;
@@ -902,46 +970,116 @@ mod platform_sink {
                     client,
                     render,
                     buf_frames,
+                    last_l: 0.0,
+                    last_r: 0.0,
                 })
             }
         }
 
-        fn write_pcm(&mut self, pcm: &[u8]) -> Result<(), String> {
-            let total_frames = pcm.len() / BYTES_PER_FRAME;
+        /// Pumps stereo f32 frames from `queue` into WASAPI to keep internal padding steadily
+        /// topped up around `target_padding_frames`, copying rendered frames into `rendered_copy`
+        /// if headphone monitoring is active.
+        fn pump_from_queue(
+            &mut self,
+            queue: &mut VecDeque<f32>,
+            target_padding_frames: u32,
+            rendered_copy: Option<&mut Vec<f32>>,
+        ) -> Result<(), String> {
+            // SAFETY: pointer bounds checked against GetCurrentPadding and buf_frames.
+            unsafe {
+                let padding = self
+                    .client
+                    .GetCurrentPadding()
+                    .map_err(|e| format!("Audio device disconnected: {e}"))?;
+                let target = target_padding_frames.min(self.buf_frames);
+                if padding >= target {
+                    return Ok(());
+                }
+                let avail_frames = self.buf_frames.saturating_sub(padding) as usize;
+                let want_frames = (target - padding) as usize;
+                let queued_frames = queue.len() / FLOATS_PER_FRAME;
+
+                // If we have audio in the jitter ring buffer, feed up to `want_frames`;
+                // if WASAPI is about to run dry (< 8 ms left) and queue is empty, smoothly
+                // decay to silence instead of clicking.
+                let to_write = if queued_frames > 0 {
+                    want_frames.min(queued_frames).min(avail_frames)
+                } else if padding < (SAMPLE_RATE * 8 / 1000) {
+                    (SAMPLE_RATE as usize * 10 / 1000).min(avail_frames)
+                } else {
+                    0
+                };
+
+                if to_write == 0 {
+                    return Ok(());
+                }
+
+                let ptr = self
+                    .render
+                    .GetBuffer(to_write as u32)
+                    .map_err(|e| format!("Audio buffer error: {e}"))?;
+                let dst = std::slice::from_raw_parts_mut(
+                    ptr as *mut f32,
+                    to_write * FLOATS_PER_FRAME,
+                );
+
+                let real_frames = to_write.min(queued_frames);
+                for f in 0..real_frames {
+                    let l = queue.pop_front().unwrap_or(0.0);
+                    let r = queue.pop_front().unwrap_or(0.0);
+                    dst[f * 2] = l;
+                    dst[f * 2 + 1] = r;
+                    self.last_l = l;
+                    self.last_r = r;
+                }
+                for f in real_frames..to_write {
+                    // Smooth anti-click decay during brief network starvation.
+                    self.last_l *= 0.96;
+                    self.last_r *= 0.96;
+                    dst[f * 2] = self.last_l;
+                    dst[f * 2 + 1] = self.last_r;
+                }
+
+                if let Some(copy) = rendered_copy {
+                    copy.clear();
+                    copy.extend_from_slice(dst);
+                }
+
+                self.render
+                    .ReleaseBuffer(to_write as u32, 0)
+                    .map_err(|e| format!("Audio release error: {e}"))?;
+            }
+            Ok(())
+        }
+
+        fn write_f32(&mut self, samples: &[f32]) -> Result<(), String> {
+            let total_frames = samples.len() / FLOATS_PER_FRAME;
             if total_frames == 0 {
                 return Ok(());
             }
-            // SAFETY: valid slice bounds checked against GetCurrentPadding and buf_frames.
+            // SAFETY: pointer bounds checked against GetCurrentPadding and buf_frames.
             unsafe {
-                let mut offset_frames = 0usize;
-                let max_queue_frames = (SAMPLE_RATE * 65 / 1000).min(self.buf_frames);
-                while offset_frames < total_frames {
-                    let padding = self
-                        .client
-                        .GetCurrentPadding()
-                        .map_err(|e| format!("Audio device disconnected: {e}"))?;
-                    // Drop excess backlog if Wi-Fi burst pushed latency above 65ms.
-                    if padding >= max_queue_frames {
-                        break;
-                    }
-                    let avail = self.buf_frames.saturating_sub(padding) as usize;
-                    if avail == 0 {
-                        std::thread::sleep(std::time::Duration::from_millis(4));
-                        continue;
-                    }
-                    let to_write = (total_frames - offset_frames).min(avail);
-                    let ptr = self
-                        .render
-                        .GetBuffer(to_write as u32)
-                        .map_err(|e| format!("Audio buffer error: {e}"))?;
-                    let src = &pcm[offset_frames * BYTES_PER_FRAME
-                        ..(offset_frames + to_write) * BYTES_PER_FRAME];
-                    std::ptr::copy_nonoverlapping(src.as_ptr(), ptr, src.len());
-                    self.render
-                        .ReleaseBuffer(to_write as u32, 0)
-                        .map_err(|e| format!("Audio release error: {e}"))?;
-                    offset_frames += to_write;
+                let padding = self
+                    .client
+                    .GetCurrentPadding()
+                    .map_err(|e| format!("Monitor device disconnected: {e}"))?;
+                let avail = self.buf_frames.saturating_sub(padding) as usize;
+                let to_write = total_frames.min(avail);
+                if to_write == 0 {
+                    return Ok(());
                 }
+                let ptr = self
+                    .render
+                    .GetBuffer(to_write as u32)
+                    .map_err(|e| format!("Monitor buffer error: {e}"))?;
+                std::ptr::copy_nonoverlapping(
+                    samples.as_ptr(),
+                    ptr as *mut f32,
+                    to_write * FLOATS_PER_FRAME,
+                );
+                self.render
+                    .ReleaseBuffer(to_write as u32, 0)
+                    .map_err(|e| format!("Monitor release error: {e}"))?;
             }
             Ok(())
         }
@@ -962,11 +1100,12 @@ mod platform_sink {
         target_id: String,
         primary: Option<WasapiOut>,
         monitor: Option<WasapiOut>,
+        monitor_scratch: Vec<f32>,
     }
 
     impl AudioSink {
         pub fn open(device_id: &str) -> Result<Self, String> {
-            // SAFETY: initializes COM on the audio worker thread and opens target IMMDevice.
+            // SAFETY: initializes COM on the audio render thread and opens target IMMDevice.
             unsafe {
                 let com_owned = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
                 let enumerator: IMMDeviceEnumerator =
@@ -987,13 +1126,25 @@ mod platform_sink {
                     target_id: device_id.to_string(),
                     primary: Some(primary),
                     monitor: None,
+                    monitor_scratch: Vec::with_capacity(4096),
                 })
             }
         }
 
-        pub fn write(&mut self, pcm: &[u8], monitor_enabled: bool) -> Result<(), String> {
+        pub fn pump(
+            &mut self,
+            queue: &mut VecDeque<f32>,
+            target_padding_frames: u32,
+            monitor_enabled: bool,
+        ) -> Result<(), String> {
+            self.monitor_scratch.clear();
             if let Some(ref mut primary) = self.primary {
-                primary.write_pcm(pcm)?;
+                let copy = if monitor_enabled {
+                    Some(&mut self.monitor_scratch)
+                } else {
+                    None
+                };
+                primary.pump_from_queue(queue, target_padding_frames, copy)?;
             }
 
             if monitor_enabled {
@@ -1020,9 +1171,11 @@ mod platform_sink {
                         }
                     }
                 }
-                if let Some(ref mut mon) = self.monitor {
-                    if mon.write_pcm(pcm).is_err() {
-                        self.monitor = None;
+                if !self.monitor_scratch.is_empty() {
+                    if let Some(ref mut mon) = self.monitor {
+                        if mon.write_f32(&self.monitor_scratch).is_err() {
+                            self.monitor = None;
+                        }
                     }
                 }
             } else if self.monitor.is_some() {
@@ -1247,7 +1400,7 @@ pub async fn start_bridge(
             .mic_bridge
             .controls
             .gain_pct
-            .store(g.clamp(0, 250), Ordering::Relaxed);
+            .store(g.clamp(0, 300), Ordering::Relaxed);
     }
     if let Some(db) = opts.noise_gate_db {
         state
@@ -1280,7 +1433,7 @@ pub async fn start_bridge(
         .lock()
         .ok()
         .map(|g| g.clone())
-        .unwrap_or_else(|| "mic-voice-communication".to_string());
+        .unwrap_or_else(|| "mic".to_string());
 
     let source = sanitize_source(opts.source.as_deref().or(Some(preferred_src.as_str()))).to_string();
     let req_id = opts.device_id.clone();
@@ -1317,7 +1470,7 @@ pub async fn start_bridge(
         *g = source.clone();
     }
 
-    // Open platform audio sink on the dedicated high-priority audio worker thread (COM MTA must stay on same thread).
+    // Open platform audio sink on a dedicated audio thread with jitter ring buffer on Windows.
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
     let stop = Arc::new(AtomicBool::new(false));
     let alive = Arc::new(AtomicBool::new(true));
@@ -1327,143 +1480,353 @@ pub async fn start_bridge(
     let alive_for_thread = alive.clone();
     let app_for_thread = app.clone();
     let last_err_for_thread = state.mobile.mic_bridge.last_error.clone();
+    let is_wifi = serial.contains(':') || serial.contains("._adb") || serial.starts_with("adb-");
 
     let worker = std::thread::Builder::new()
         .name("nomnom-virtual-mic".into())
         .spawn(move || {
-            let mut session = session;
-            let mut sink = match platform_sink::AudioSink::open(&target_id_for_thread) {
-                Ok(s) => {
-                    let _ = ready_tx.send(Ok(()));
-                    s
-                }
-                Err(e) => {
-                    alive_for_thread.store(false, Ordering::SeqCst);
-                    let _ = ready_tx.send(Err(e));
-                    return;
-                }
-            };
+            #[cfg(windows)]
+            {
+                let mut sink = match platform_sink::AudioSink::open(&target_id_for_thread) {
+                    Ok(s) => {
+                        let _ = ready_tx.send(Ok(()));
+                        s
+                    }
+                    Err(e) => {
+                        alive_for_thread.store(false, Ordering::SeqCst);
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
 
-            let mut dsp = DspState::default();
-            let mut remainder: Vec<u8> = Vec::with_capacity(4);
-            let mut scratch: Vec<u8> = Vec::with_capacity(8192 + 4);
-            let mut read_buf = [0u8; 4096];
-            let mut last_emit = Instant::now();
+                // Shared jitter ring buffer: TCP producer pushes smooth f32 stereo samples,
+                // WASAPI consumer drains steadily every 6 ms with zero packet chopping.
+                let queue: Arc<Mutex<VecDeque<f32>>> =
+                    Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize / 2)));
+                let prefill_samples =
+                    (SAMPLE_RATE as usize * if is_wifi { 65 } else { 40 } / 1000) * FLOATS_PER_FRAME;
+                let max_queue_samples = (SAMPLE_RATE as usize * 240 / 1000) * FLOATS_PER_FRAME;
+                let trim_target_samples = (SAMPLE_RATE as usize * 65 / 1000) * FLOATS_PER_FRAME;
+                let target_wasapi_padding = SAMPLE_RATE * 45 / 1000;
 
-            let handle_bytes = |chunk: &[u8],
+                let rx_stop = stop_for_thread.clone();
+                let rx_queue = queue.clone();
+                let rx_controls = controls.clone();
+                let rx_app = app_for_thread.clone();
+                let rx_err = last_err_for_thread.clone();
+                let rx_done = Arc::new(AtomicBool::new(false));
+                let rx_done_flag = rx_done.clone();
+
+                let rx_handle = std::thread::Builder::new()
+                    .name("nomnom-mic-rx".into())
+                    .spawn(move || {
+                        let mut session = session;
+                        let mut dsp = DspState::default();
+                        let mut remainder: Vec<u8> = Vec::with_capacity(4);
+                        let mut scratch: Vec<u8> = Vec::with_capacity(8192 + 4);
+                        let mut f32_buf: Vec<f32> = Vec::with_capacity(4096);
+                        let mut read_buf = [0u8; 4096];
+                        let mut last_emit = Instant::now();
+
+                        let push_chunk = |chunk: &[u8],
+                                          dsp: &mut DspState,
+                                          remainder: &mut Vec<u8>,
+                                          scratch: &mut Vec<u8>,
+                                          f32_buf: &mut Vec<f32>,
+                                          last_emit: &mut Instant| {
+                            scratch.clear();
+                            scratch.extend_from_slice(remainder);
+                            scratch.extend_from_slice(chunk);
+                            remainder.clear();
+
+                            let usable = (scratch.len() / BYTES_PER_FRAME) * BYTES_PER_FRAME;
+                            if usable < scratch.len() {
+                                remainder.extend_from_slice(&scratch[usable..]);
+                            }
+                            if usable == 0 {
+                                return;
+                            }
+
+                            let muted = rx_controls.muted.load(Ordering::Relaxed);
+                            let gain = rx_controls.gain_pct.load(Ordering::Relaxed);
+                            let gate_db = rx_controls.noise_gate_db.load(Ordering::Relaxed);
+
+                            let metrics = process_pcm_chunk(
+                                &mut scratch[..usable],
+                                f32_buf,
+                                false,
+                                muted,
+                                gain,
+                                gate_db,
+                                dsp,
+                            );
+
+                            if let Ok(mut q) = rx_queue.lock() {
+                                q.extend(f32_buf.iter().copied());
+                                // Only trim backlog on genuine severe network stall (>240 ms).
+                                if q.len() > max_queue_samples {
+                                    let drop_n = ((q.len() - trim_target_samples) / FLOATS_PER_FRAME)
+                                        * FLOATS_PER_FRAME;
+                                    q.drain(..drop_n);
+                                }
+                            }
+
+                            if last_emit.elapsed() >= Duration::from_millis(65) {
+                                *last_emit = Instant::now();
+                                let _ = rx_app.emit(
+                                    "mobile://mic-level",
+                                    MicLevelEvent {
+                                        active: true,
+                                        rms_db: metrics.rms_db,
+                                        peak: metrics.peak,
+                                        gated: metrics.gated,
+                                        clipping: metrics.clipping,
+                                    },
+                                );
+                            }
+                        };
+
+                        let initial = std::mem::take(&mut session.first_chunk);
+                        if !initial.is_empty() {
+                            push_chunk(
+                                &initial,
+                                &mut dsp,
+                                &mut remainder,
+                                &mut scratch,
+                                &mut f32_buf,
+                                &mut last_emit,
+                            );
+                        }
+
+                        while !rx_stop.load(Ordering::Relaxed) {
+                            match session.stream.read(&mut read_buf) {
+                                Ok(0) => {
+                                    if let Ok(mut g) = rx_err.lock() {
+                                        *g = Some("Phone microphone stream ended.".into());
+                                    }
+                                    break;
+                                }
+                                Ok(n) => {
+                                    push_chunk(
+                                        &read_buf[..n],
+                                        &mut dsp,
+                                        &mut remainder,
+                                        &mut scratch,
+                                        &mut f32_buf,
+                                        &mut last_emit,
+                                    );
+                                }
+                                Err(e)
+                                    if matches!(
+                                        e.kind(),
+                                        std::io::ErrorKind::WouldBlock
+                                            | std::io::ErrorKind::TimedOut
+                                    ) =>
+                                {
+                                    if matches!(session.child.try_wait(), Ok(Some(_))) {
+                                        break;
+                                    }
+                                }
+                                Err(e) => {
+                                    if !rx_stop.load(Ordering::Relaxed) {
+                                        if let Ok(mut g) = rx_err.lock() {
+                                            *g = Some(format!(
+                                                "Phone microphone connection lost: {e}"
+                                            ));
+                                        }
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        rx_done_flag.store(true, Ordering::SeqCst);
+                    });
+
+                // Wait briefly for the jitter cushion to pre-fill before pumping to WASAPI.
+                let prefill_deadline = Instant::now() + Duration::from_millis(350);
+                while !stop_for_thread.load(Ordering::Relaxed)
+                    && !rx_done.load(Ordering::Relaxed)
+                    && Instant::now() < prefill_deadline
+                {
+                    let ready_len = queue.lock().map(|q| q.len()).unwrap_or(0);
+                    if ready_len >= prefill_samples {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(6));
+                }
+
+                // Steady 6 ms WASAPI render cadence.
+                while !stop_for_thread.load(Ordering::Relaxed) && !rx_done.load(Ordering::Relaxed) {
+                    let monitor = controls.monitor_enabled.load(Ordering::Relaxed);
+                    let pump_res = {
+                        if let Ok(mut q) = queue.lock() {
+                            sink.pump(&mut q, target_wasapi_padding, monitor)
+                        } else {
+                            Ok(())
+                        }
+                    };
+                    if let Err(e) = pump_res {
+                        if let Ok(mut g) = last_err_for_thread.lock() {
+                            *g = Some(e);
+                        }
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(6));
+                }
+
+                stop_for_thread.store(true, Ordering::SeqCst);
+                if let Ok(h) = rx_handle {
+                    let _ = h.join();
+                }
+            }
+
+            #[cfg(not(windows))]
+            {
+                let _ = is_wifi;
+                let mut session = session;
+                let mut sink = match platform_sink::AudioSink::open(&target_id_for_thread) {
+                    Ok(s) => {
+                        let _ = ready_tx.send(Ok(()));
+                        s
+                    }
+                    Err(e) => {
+                        alive_for_thread.store(false, Ordering::SeqCst);
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+
+                let mut dsp = DspState::default();
+                let mut remainder: Vec<u8> = Vec::with_capacity(4);
+                let mut scratch: Vec<u8> = Vec::with_capacity(8192 + 4);
+                let mut f32_buf: Vec<f32> = Vec::with_capacity(4096);
+                let mut read_buf = [0u8; 4096];
+                let mut last_emit = Instant::now();
+
+                let handle_bytes = |chunk: &[u8],
                                     sink: &mut platform_sink::AudioSink,
                                     dsp: &mut DspState,
                                     remainder: &mut Vec<u8>,
                                     scratch: &mut Vec<u8>,
+                                    f32_buf: &mut Vec<f32>,
                                     last_emit: &mut Instant|
-             -> Result<(), String> {
-                scratch.clear();
-                scratch.extend_from_slice(remainder);
-                scratch.extend_from_slice(chunk);
-                remainder.clear();
+                 -> Result<(), String> {
+                    scratch.clear();
+                    scratch.extend_from_slice(remainder);
+                    scratch.extend_from_slice(chunk);
+                    remainder.clear();
 
-                let usable = (scratch.len() / BYTES_PER_FRAME) * BYTES_PER_FRAME;
-                if usable < scratch.len() {
-                    remainder.extend_from_slice(&scratch[usable..]);
-                }
-                if usable == 0 {
-                    return Ok(());
-                }
-
-                let muted = controls.muted.load(Ordering::Relaxed);
-                let gain = controls.gain_pct.load(Ordering::Relaxed);
-                let gate_db = controls.noise_gate_db.load(Ordering::Relaxed);
-                let monitor = controls.monitor_enabled.load(Ordering::Relaxed);
-
-                let metrics =
-                    process_pcm_chunk(&mut scratch[..usable], muted, gain, gate_db, dsp);
-                sink.write(&scratch[..usable], monitor)?;
-
-                if last_emit.elapsed() >= Duration::from_millis(65) {
-                    *last_emit = Instant::now();
-                    let _ = app_for_thread.emit(
-                        "mobile://mic-level",
-                        MicLevelEvent {
-                            active: true,
-                            rms_db: metrics.rms_db,
-                            peak: metrics.peak,
-                            gated: metrics.gated,
-                            clipping: metrics.clipping,
-                        },
-                    );
-                }
-                Ok(())
-            };
-
-            // Process initial bytes already read during handshake.
-            let initial = std::mem::take(&mut session.first_chunk);
-            if !initial.is_empty() {
-                if let Err(e) = handle_bytes(
-                    &initial,
-                    &mut sink,
-                    &mut dsp,
-                    &mut remainder,
-                    &mut scratch,
-                    &mut last_emit,
-                ) {
-                    if let Ok(mut g) = last_err_for_thread.lock() {
-                        *g = Some(e);
+                    let usable = (scratch.len() / BYTES_PER_FRAME) * BYTES_PER_FRAME;
+                    if usable < scratch.len() {
+                        remainder.extend_from_slice(&scratch[usable..]);
                     }
-                    alive_for_thread.store(false, Ordering::SeqCst);
-                    let _ = app_for_thread.emit(
-                        "mobile://mic-level",
-                        MicLevelEvent {
-                            active: false,
-                            rms_db: -96.0,
-                            peak: 0.0,
-                            gated: false,
-                            clipping: false,
-                        },
-                    );
-                    return;
-                }
-            }
+                    if usable == 0 {
+                        return Ok(());
+                    }
 
-            while !stop_for_thread.load(Ordering::Relaxed) {
-                match session.stream.read(&mut read_buf) {
-                    Ok(0) => {
+                    let muted = controls.muted.load(Ordering::Relaxed);
+                    let gain = controls.gain_pct.load(Ordering::Relaxed);
+                    let gate_db = controls.noise_gate_db.load(Ordering::Relaxed);
+                    let monitor = controls.monitor_enabled.load(Ordering::Relaxed);
+
+                    let metrics = process_pcm_chunk(
+                        &mut scratch[..usable],
+                        f32_buf,
+                        true,
+                        muted,
+                        gain,
+                        gate_db,
+                        dsp,
+                    );
+                    sink.write(&scratch[..usable], monitor)?;
+
+                    if last_emit.elapsed() >= Duration::from_millis(65) {
+                        *last_emit = Instant::now();
+                        let _ = app_for_thread.emit(
+                            "mobile://mic-level",
+                            MicLevelEvent {
+                                active: true,
+                                rms_db: metrics.rms_db,
+                                peak: metrics.peak,
+                                gated: metrics.gated,
+                                clipping: metrics.clipping,
+                            },
+                        );
+                    }
+                    Ok(())
+                };
+
+                let initial = std::mem::take(&mut session.first_chunk);
+                if !initial.is_empty() {
+                    if let Err(e) = handle_bytes(
+                        &initial,
+                        &mut sink,
+                        &mut dsp,
+                        &mut remainder,
+                        &mut scratch,
+                        &mut f32_buf,
+                        &mut last_emit,
+                    ) {
                         if let Ok(mut g) = last_err_for_thread.lock() {
-                            *g = Some("Phone microphone stream ended.".into());
+                            *g = Some(e);
                         }
-                        break;
+                        alive_for_thread.store(false, Ordering::SeqCst);
+                        let _ = app_for_thread.emit(
+                            "mobile://mic-level",
+                            MicLevelEvent {
+                                active: false,
+                                rms_db: -96.0,
+                                peak: 0.0,
+                                gated: false,
+                                clipping: false,
+                            },
+                        );
+                        return;
                     }
-                    Ok(n) => {
-                        if let Err(e) = handle_bytes(
-                            &read_buf[..n],
-                            &mut sink,
-                            &mut dsp,
-                            &mut remainder,
-                            &mut scratch,
-                            &mut last_emit,
-                        ) {
+                }
+
+                while !stop_for_thread.load(Ordering::Relaxed) {
+                    match session.stream.read(&mut read_buf) {
+                        Ok(0) => {
                             if let Ok(mut g) = last_err_for_thread.lock() {
-                                *g = Some(e);
+                                *g = Some("Phone microphone stream ended.".into());
                             }
                             break;
                         }
-                    }
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) =>
-                    {
-                        if matches!(session.child.try_wait(), Ok(Some(_))) {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        if !stop_for_thread.load(Ordering::Relaxed) {
-                            if let Ok(mut g) = last_err_for_thread.lock() {
-                                *g = Some(format!("Phone microphone connection lost: {e}"));
+                        Ok(n) => {
+                            if let Err(e) = handle_bytes(
+                                &read_buf[..n],
+                                &mut sink,
+                                &mut dsp,
+                                &mut remainder,
+                                &mut scratch,
+                                &mut f32_buf,
+                                &mut last_emit,
+                            ) {
+                                if let Ok(mut g) = last_err_for_thread.lock() {
+                                    *g = Some(e);
+                                }
+                                break;
                             }
                         }
-                        break;
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            if matches!(session.child.try_wait(), Ok(Some(_))) {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            if !stop_for_thread.load(Ordering::Relaxed) {
+                                if let Ok(mut g) = last_err_for_thread.lock() {
+                                    *g = Some(format!("Phone microphone connection lost: {e}"));
+                                }
+                            }
+                            break;
+                        }
                     }
                 }
             }
@@ -1577,7 +1940,7 @@ pub async fn build_status(state: &AppState) -> CmdResult<VirtualMicStatus> {
                         .lock()
                         .ok()
                         .map(|g| g.clone())
-                        .unwrap_or_else(|| "mic-voice-communication".into()),
+                        .unwrap_or_else(|| "mic".into()),
                 )
             }
         } else {
@@ -1606,7 +1969,7 @@ pub async fn build_status(state: &AppState) -> CmdResult<VirtualMicStatus> {
                     .lock()
                     .ok()
                     .map(|g| g.clone())
-                    .unwrap_or_else(|| "mic-voice-communication".into()),
+                    .unwrap_or_else(|| "mic".into()),
             )
         }
     };
@@ -1679,7 +2042,7 @@ pub async fn mob_mic_tune(
         controls.muted.store(m, Ordering::Relaxed);
     }
     if let Some(g) = patch.gain_pct {
-        controls.gain_pct.store(g.clamp(0, 250), Ordering::Relaxed);
+        controls.gain_pct.store(g.clamp(0, 300), Ordering::Relaxed);
     }
     if let Some(db) = patch.noise_gate_db {
         controls
@@ -1962,6 +2325,10 @@ mod tests {
         let renders = vec![
             ("id-spk".into(), "Headphones (Fuxi-H7SE)".into()),
             (
+                "id-vb16".into(),
+                "CABLE In 16ch (VB-Audio Virtual Cable)".into(),
+            ),
+            (
                 "id-steam".into(),
                 "Speakers (Steam Streaming Speakers)".into(),
             ),
@@ -2005,13 +2372,14 @@ mod tests {
     #[test]
     fn dsp_mutes_boosts_and_gates_cleanly() {
         let mut dsp = DspState::default();
+        let mut out_f32 = Vec::new();
         // Low-level hiss (~-54 dB): 64 out of 32768
         let mut quiet = Vec::new();
         for _ in 0..2400 {
             quiet.extend_from_slice(&64i16.to_le_bytes());
             quiet.extend_from_slice(&(-64i16).to_le_bytes());
         }
-        let m_gate = process_pcm_chunk(&mut quiet, false, 100, -35, &mut dsp);
+        let m_gate = process_pcm_chunk(&mut quiet, &mut out_f32, true, false, 100, -35, &mut dsp);
         assert!(m_gate.gated);
 
         // Loud speech (~-6 dB): 16000 boosted 200% should soft-clip safely without wrapping.
@@ -2020,15 +2388,17 @@ mod tests {
             loud.extend_from_slice(&16000i16.to_le_bytes());
             loud.extend_from_slice(&(-16000i16).to_le_bytes());
         }
-        let m_loud = process_pcm_chunk(&mut loud, false, 200, -35, &mut dsp);
+        let m_loud = process_pcm_chunk(&mut loud, &mut out_f32, true, false, 200, -35, &mut dsp);
         assert!(!m_loud.gated);
         assert!(m_loud.clipping);
         assert!(m_loud.rms_db > -12.0);
+        assert_eq!(out_f32.len(), 960);
 
-        // Muted zeros every byte.
-        let m_mute = process_pcm_chunk(&mut loud, true, 150, -90, &mut dsp);
+        // Muted zeros every sample.
+        let m_mute = process_pcm_chunk(&mut loud, &mut out_f32, true, true, 150, -90, &mut dsp);
         assert_eq!(m_mute.peak, 0.0);
         assert!(loud.iter().all(|&b| b == 0));
+        assert!(out_f32.iter().all(|&s| s == 0.0));
     }
 
     #[test]
