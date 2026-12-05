@@ -6,6 +6,7 @@
   import Switch from '../../lib/ui/Switch.svelte';
 
   const labels: Record<ShortcutInfo['id'], string> = {
+    wheel: 'Open the context-aware tool wheel at the pointer',
     quick_download: 'Quick download from the clipboard',
     open_app: 'Open NomNom',
     clipboard: 'Open the clipboard history',
@@ -93,6 +94,17 @@
       </button>
     </div>
   {/each}
+  <div class="row">
+    <div>
+      <div class="label">Use the tool wheel shortcut</div>
+      <div class="hint">Opens the radial wheel of tools anywhere and highlights what fits your selection.</div>
+    </div>
+    <Switch
+      checked={app.settings?.shortcuts.wheel_on ?? true}
+      label="Use the tool wheel shortcut"
+      onchange={(v) => app.update({ wheelOn: v })}
+    />
+  </div>
   <div class="row">
     <div>
       <div class="label">Use the launcher shortcut</div>

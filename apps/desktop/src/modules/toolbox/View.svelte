@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import Icon from '../../lib/icons/Icon.svelte';
+  import { onWheelHandoff, wheelIpc } from '../../lib/ipc';
   import {
     base64Decode, base64Encode, contrast, convertCase, countText, diffLines, digest, hslToRgb, jsonFormat, jsonMinify, md5,
     parseColor, parseMoment, rgbToHsl, toHex, urlDecode, urlEncode, type Case, type DiffLine, type Match, type Result,
@@ -85,6 +87,39 @@
     { id: 'upper', label: 'UPPER CASE' }, { id: 'lower', label: 'lower case' }, { id: 'title', label: 'Title Case' },
     { id: 'camel', label: 'camelCase' }, { id: 'snake', label: 'snake_case' }, { id: 'kebab', label: 'kebab-case' },
   ];
+
+  let stopHandoff: (() => void) | null = null;
+  async function applyHandoff() {
+    const h = await wheelIpc.takeHandoff('toolbox').catch(() => null);
+    if (!h?.text) return;
+    const mode = h.mode as Tab | null;
+    if (mode && TABS.some((t) => t.id === mode)) {
+      tab = mode;
+    }
+    const raw = h.text.trim();
+    if (tab === 'json') {
+      json = raw;
+      jsonOut = jsonFormat(raw);
+    } else if (tab === 'colour') {
+      colour = raw;
+    } else if (tab === 'base64') {
+      b64 = raw;
+      b64Out = base64Decode(raw);
+    } else if (tab === 'url') {
+      url = raw;
+      urlOut = urlDecode(raw);
+    } else if (tab === 'time') {
+      moment = raw;
+    } else {
+      tab = 'words';
+      words = h.text;
+    }
+  }
+  void applyHandoff();
+  void onWheelHandoff((target) => {
+    if (target === 'toolbox') void applyHandoff();
+  }).then((u) => (stopHandoff = u));
+  onDestroy(() => stopHandoff?.());
 
   function pick(e: KeyboardEvent) {
     const i = TABS.findIndex((t) => t.id === tab);

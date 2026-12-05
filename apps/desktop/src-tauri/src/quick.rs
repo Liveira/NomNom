@@ -39,6 +39,20 @@ fn keep_ready(app: &AppHandle) -> bool {
     app.state::<AppState>().settings.get().shortcuts.keep_ready
 }
 
+/// Opens Quick Download directly with a URL already detected (e.g. from the radial wheel).
+pub fn trigger_with_url(app: &AppHandle, url: String) {
+    let pressed = Instant::now();
+    let trimmed = url.trim().to_string();
+    if trimmed.is_empty() {
+        trigger(app);
+        return;
+    }
+    match check_clipboard(&trimmed) {
+        Ok(valid) => open(app, valid.to_string(), pressed),
+        Err(_) => trigger(app),
+    }
+}
+
 /// Called by the global shortcut. Reads the clipboard once, right now, and nothing else.
 pub fn trigger(app: &AppHandle) {
     let pressed = Instant::now();

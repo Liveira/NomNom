@@ -1,7 +1,8 @@
 <script lang="ts">
   import { save } from '@tauri-apps/plugin-dialog';
+  import { onDestroy } from 'svelte';
   import Icon from '../../lib/icons/Icon.svelte';
-  import { qrIpc, type QrScanned } from '../../lib/ipc';
+  import { onWheelHandoff, qrIpc, wheelIpc, type QrScanned } from '../../lib/ipc';
   import { isLinux } from '../../lib/platform';
 
   const TABS = [
@@ -21,6 +22,19 @@
   let note = $state('');
   let found = $state<QrScanned[] | null>(null);
   let reading = $state(false);
+
+  let stopHandoff: (() => void) | null = null;
+  async function applyHandoff() {
+    const h = await wheelIpc.takeHandoff('qr').catch(() => null);
+    if (!h?.text) return;
+    tab = 'text';
+    text = h.text.slice(0, 1800);
+  }
+  void applyHandoff();
+  void onWheelHandoff((target) => {
+    if (target === 'qr') void applyHandoff();
+  }).then((u) => (stopHandoff = u));
+  onDestroy(() => stopHandoff?.());
 
   let token = 0;
   $effect(() => {

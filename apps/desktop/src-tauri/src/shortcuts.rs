@@ -9,6 +9,7 @@ use std::str::FromStr;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+pub const WHEEL: &str = "wheel";
 pub const QUICK: &str = "quick_download";
 pub const OPEN: &str = "open_app";
 pub const CLIPBOARD: &str = "clipboard";
@@ -25,7 +26,8 @@ pub const SCREENSHOT: &str = "screenshot";
 pub const RECORD: &str = "record";
 /// Shortcuts that only do something on Windows.
 pub const WINDOWS_ONLY: [&str; 5] = [PIN_TOP, PICK_COLOR, PASTE_PLAIN, SCREENSHOT, RECORD];
-pub const IDS: [&str; 14] = [
+pub const IDS: [&str; 15] = [
+    WHEEL,
     QUICK,
     OPEN,
     CLIPBOARD,
@@ -55,6 +57,7 @@ pub fn parse_accelerator(text: &str) -> Result<Shortcut, String> {
 
 fn action(app: &AppHandle, id: &str) {
     match id {
+        WHEEL => crate::wheel::toggle(app),
         QUICK => quick::trigger(app),
         OPEN => windows::open_main(app),
         CLIPBOARD => crate::clipboard::open_popup(app),
@@ -88,6 +91,7 @@ fn register(app: &AppHandle, id: &'static str, accel: &str) -> Result<Shortcut, 
 fn configured(app: &AppHandle, id: &str) -> String {
     let s = app.state::<AppState>().settings.get().shortcuts;
     match id {
+        WHEEL => s.wheel,
         QUICK => s.quick_download,
         OPEN => s.open_app,
         TRANSLATE_REPLACE => s.translate_replace,
@@ -117,6 +121,7 @@ fn tool_on(s: &nomnom_core::settings::Settings, id: &str) -> bool {
 fn wanted(app: &AppHandle, id: &str) -> bool {
     let s = app.state::<AppState>().settings.get();
     match id {
+        WHEEL => s.shortcuts.wheel_on,
         CLIPBOARD => s.clipboard.enabled,
         TRANSLATE_REPLACE | TRANSLATE_POPUP => s.text.enabled,
         CAPTURE => s.text.ocr,
@@ -219,6 +224,7 @@ fn persist(app: &AppHandle, id: &str, accel: &str) -> Result<(), String> {
     state
         .settings
         .update("shortcuts", |s| match id {
+            WHEEL => s.shortcuts.wheel = accel.to_string(),
             QUICK => s.shortcuts.quick_download = accel.to_string(),
             OPEN => s.shortcuts.open_app = accel.to_string(),
             TRANSLATE_REPLACE => s.shortcuts.translate_replace = accel.to_string(),

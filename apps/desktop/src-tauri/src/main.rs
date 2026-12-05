@@ -59,6 +59,7 @@ mod toast;
 mod translate;
 mod tray;
 mod updater;
+mod wheel;
 mod windows;
 
 fn main() {

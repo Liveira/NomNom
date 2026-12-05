@@ -4,7 +4,7 @@
   import { onDestroy } from 'svelte';
   import { formatBytes } from '../../lib/format';
   import Icon from '../../lib/icons/Icon.svelte';
-  import { archiveIpc, launcherIpc, type ZipListing } from '../../lib/ipc';
+  import { archiveIpc, launcherIpc, onWheelHandoff, wheelIpc, type ZipListing } from '../../lib/ipc';
   import ProgressBar from '../../lib/ui/ProgressBar.svelte';
 
   const TABS = [
@@ -21,8 +21,36 @@
   let done = $state<{ text: string; path: string } | null>(null);
 
   let stop: (() => void) | null = null;
+  let stopHandoff: (() => void) | null = null;
   void listen<{ done: number; total: number }>('archive://progress', (e) => (progress = e.payload)).then((u) => (stop = u));
-  onDestroy(() => stop?.());
+
+  async function applyHandoff() {
+    const h = await wheelIpc.takeHandoff('archives').catch(() => null);
+    if (!h || h.paths.length === 0) return;
+    error = '';
+    done = null;
+    if (h.mode === 'open') {
+      tab = 'open';
+      zip = h.paths[0];
+      listing = null;
+      try {
+        listing = await archiveIpc.list(zip);
+      } catch (e) {
+        error = String(e);
+      }
+    } else {
+      tab = 'make';
+      sources = [...new Set([...sources, ...h.paths])];
+    }
+  }
+  void applyHandoff();
+  void onWheelHandoff((target) => {
+    if (target === 'archives') void applyHandoff();
+  }).then((u) => (stopHandoff = u));
+  onDestroy(() => {
+    stop?.();
+    stopHandoff?.();
+  });
 
   const leaf = (p: string) => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
   const parent = (p: string) => p.replace(/[\\/]+[^\\/]*[\\/]*$/, '');

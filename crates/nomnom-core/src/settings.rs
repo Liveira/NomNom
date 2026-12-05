@@ -151,6 +151,10 @@ impl Default for Downloads {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shortcuts {
+    /// Opens the context-aware radial tool wheel at the pointer.
+    pub wheel: String,
+    /// Whether the radial tool wheel shortcut is taken.
+    pub wheel_on: bool,
     pub quick_download: String,
     pub open_app: String,
     /// Opens the clipboard history (when it is switched on).
@@ -185,6 +189,8 @@ pub struct Shortcuts {
 impl Default for Shortcuts {
     fn default() -> Self {
         Shortcuts {
+            wheel: "Alt+Q".into(),
+            wheel_on: true,
             quick_download: "Ctrl+Alt+D".into(),
             open_app: "Ctrl+Alt+N".into(),
             clipboard: "Ctrl+Alt+V".into(),

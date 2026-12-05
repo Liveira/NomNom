@@ -6,7 +6,7 @@ use crate::{
     organizer, path_editor, pdftools, phone, pipe_server, qr, quick, recorder, reminders, rename,
     settings_io, shortcuts, shots, snippets, startup, state::AppState, storage, storage_cleanup,
     storage_history, storage_ops, storage_tools, subscriptions, toast, translate, tray, updater,
-    windows,
+    wheel, windows,
 };
 use nomnom_core::{
     db::Db, module::ModuleRegistry, paths::Paths, settings::SettingsStore, tasks::TaskManager,
@@ -270,6 +270,11 @@ pub fn run() {
             launcher::lc_go,
             launcher::lc_close,
             launcher::lc_ready,
+            wheel::wh_context,
+            wheel::wh_ready,
+            wheel::wh_close,
+            wheel::wh_run,
+            wheel::wh_take_handoff,
             clipboard::cb_open,
             rename::rn_inspect,
             rename::rn_preview,

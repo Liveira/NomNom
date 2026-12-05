@@ -9,6 +9,7 @@ use tauri_plugin_opener::OpenerExt;
 /// Handles to the menu rows, so task events and a language change can update them.
 pub struct TrayStatus {
     pub open: MenuItem<Wry>,
+    pub wheel: MenuItem<Wry>,
     pub status: MenuItem<Wry>,
     pub folder: MenuItem<Wry>,
     pub quit: MenuItem<Wry>,
@@ -27,6 +28,7 @@ fn lang(app: &AppHandle) -> Lang {
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let l = lang(app);
     let open = MenuItemBuilder::with_id("open", i18n::tr(l, "Open NomNom")).build(app)?;
+    let wheel = MenuItemBuilder::with_id("wheel", i18n::tr(l, "Open Tool Wheel")).build(app)?;
     let status = MenuItemBuilder::with_id("status", i18n::tr(l, "Nothing downloading"))
         .enabled(false)
         .build(app)?;
@@ -36,7 +38,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let menu = MenuBuilder::new(app)
-        .items(&[&open, &sep1, &status, &folder, &sep2, &quit])
+        .items(&[&open, &wheel, &sep1, &status, &folder, &sep2, &quit])
         .build()?;
 
     let mut builder = TrayIconBuilder::with_id("main")
@@ -45,6 +47,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => windows::open_main(app),
+            "wheel" => crate::wheel::toggle(app),
             "folder" => {
                 if let Some(state) = app.try_state::<AppState>() {
                     let _ = app
@@ -72,6 +75,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
     app.manage(TrayStatus {
         open,
+        wheel,
         status,
         folder,
         quit,
@@ -86,6 +90,7 @@ pub fn relabel(app: &AppHandle) {
     let l = lang(app);
     if let Some(t) = app.try_state::<TrayStatus>() {
         let _ = t.open.set_text(i18n::tr(l, "Open NomNom"));
+        let _ = t.wheel.set_text(i18n::tr(l, "Open Tool Wheel"));
         let _ = t.folder.set_text(i18n::tr(l, "Open Downloads folder"));
         let _ = t.quit.set_text(i18n::tr(l, "Quit NomNom"));
         let tasks = app.state::<AppState>().tasks.list();

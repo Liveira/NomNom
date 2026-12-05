@@ -328,6 +328,105 @@ static POPUP: Mutex<Option<PopupData>> = Mutex::new(None);
 /// The window that had the keyboard (to put the translation back into it).
 static SOURCE: Mutex<isize> = Mutex::new(0);
 
+/// Translates already-captured text (e.g. from the radial wheel) and pastes the result back into
+/// `source_hwnd` (replacing the selection). If DeepL isn't set up yet, opens the Translator page.
+pub fn replace_with_text(app: &AppHandle, text: String, source_hwnd: isize) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let Some(key) = load_key(&state) else {
+            say_error(&app, "Add your DeepL key in the Translator page first.");
+            crate::launcher::go(&app, "text");
+            return;
+        };
+        let target = target_of(&state);
+        if text.trim().is_empty() {
+            say_error(&app, "Select some text first.");
+            return;
+        }
+        let before = app.clipboard().read_text().ok();
+        match call_deepl(&key, &text, target).await {
+            Ok(t) => {
+                if rules::already_in(&t.detected, target) && t.text.trim() == text.trim() {
+                    say(
+                        &app,
+                        "info",
+                        "Already in that language",
+                        "Nothing to change.",
+                    );
+                    return;
+                }
+                crate::clipboard::suppress(3500);
+                if app.clipboard().write_text(t.text).is_err() {
+                    say_error(&app, "Couldn't use the clipboard.");
+                    return;
+                }
+                #[cfg(windows)]
+                {
+                    let app2 = app.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        nomnom_win::clipboard::paste_into(source_hwnd);
+                        std::thread::sleep(Duration::from_millis(450));
+                        crate::clipboard::suppress(1500);
+                        put_back(&app2, before);
+                    })
+                    .await;
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = (source_hwnd, before);
+                    say(
+                        &app,
+                        "success",
+                        "Translated",
+                        "It is on the clipboard: press Ctrl+V to paste it.",
+                    );
+                }
+            }
+            Err(e) => say_error(&app, &e),
+        }
+    });
+}
+
+/// Shows the translation popup for already-captured text (e.g. from the radial wheel).
+pub fn popup_with_text(app: &AppHandle, text: String, source_hwnd: isize) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let Some(key) = load_key(&state) else {
+            say_error(&app, "Add your DeepL key in the Translator page first.");
+            crate::launcher::go(&app, "text");
+            return;
+        };
+        let target = target_of(&state);
+        if text.trim().is_empty() {
+            crate::launcher::go(&app, "text");
+            return;
+        }
+        *SOURCE.lock().unwrap() = source_hwnd;
+        *POPUP.lock().unwrap() = Some(PopupData {
+            original: text.clone(),
+            target: target.to_string(),
+            ..Default::default()
+        });
+        open_popup_window(&app);
+        let result = call_deepl(&key, &text, target).await;
+        {
+            let mut guard = POPUP.lock().unwrap();
+            if let Some(p) = guard.as_mut() {
+                match result {
+                    Ok(t) => {
+                        p.translated = Some(t.text);
+                        p.detected = t.detected;
+                    }
+                    Err(e) => p.error = Some(e),
+                }
+            }
+        }
+        let _ = app.emit("translate://done", ());
+    });
+}
+
 /// Shortcut two: the translation is shown next to the pointer.
 pub fn popup_selection(app: &AppHandle) {
     let app = app.clone();

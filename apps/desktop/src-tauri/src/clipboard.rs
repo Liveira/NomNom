@@ -295,6 +295,33 @@ pub fn close_popup(app: &AppHandle) {
     }
 }
 
+/// Opens the history popup targeting `source_hwnd` (when triggered from the radial wheel).
+/// If clipboard history is turned off, opens the Clipboard page in NomNom instead of failing silently.
+pub fn open_popup_for(app: &AppHandle, source_hwnd: isize) {
+    if app.get_webview_window(LABEL).is_some() {
+        close_popup(app);
+        return;
+    }
+    if !app.state::<AppState>().settings.get().clipboard.enabled {
+        crate::launcher::go(app, "clipboard");
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let target = if source_hwnd != 0 {
+            source_hwnd
+        } else {
+            nomnom_win::clipboard::foreground()
+        };
+        BEFORE.lock().unwrap().0 = target;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = source_hwnd;
+    }
+    open_popup_window(app);
+}
+
 /// Opens the history next to the pointer, or closes it if it is open.
 pub fn open_popup(app: &AppHandle) {
     if app.get_webview_window(LABEL).is_some() {
@@ -308,6 +335,10 @@ pub fn open_popup(app: &AppHandle) {
     {
         BEFORE.lock().unwrap().0 = nomnom_win::clipboard::foreground();
     }
+    open_popup_window(app);
+}
+
+fn open_popup_window(app: &AppHandle) {
     BEFORE.lock().unwrap().1 = Some(Instant::now());
     let app = app.clone();
     // Built off the main thread (see toast.rs).

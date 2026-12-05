@@ -8,7 +8,7 @@ export interface Settings {
   version: number;
   general: { close_to_tray: boolean; tray_notice_shown: boolean; language: 'auto' | 'en' | 'pt' | 'es'; renderer: 'auto' | 'gpu' | 'cpu'; pretty_notifications: boolean };
   appearance: { theme: Theme; motion: Motion; sidebar_collapsed: boolean; sidebar_tools: string[] | null };
-  shortcuts: { quick_download: string; open_app: string; clipboard: string; translate_replace: string; translate_popup: string; capture_text: string; launcher: string; launcher_on: boolean; notes: string; pin_top: string; pick_color: string; paste_plain: string; clean_link: string; screenshot: string; record: string; keep_ready: boolean };
+  shortcuts: { wheel: string; wheel_on: boolean; quick_download: string; open_app: string; clipboard: string; translate_replace: string; translate_popup: string; capture_text: string; launcher: string; launcher_on: boolean; notes: string; pin_top: string; pick_color: string; paste_plain: string; clean_link: string; screenshot: string; record: string; keep_ready: boolean };
   actions: CustomAction[];
   clipboard: { enabled: boolean; keep_days: number };
   mini: { clean_links_auto: boolean };
@@ -96,6 +96,7 @@ export interface SettingsPatch {
   phoneDir?: string;
   phoneIdleMinutes?: number;
   launcherOn?: boolean;
+  wheelOn?: boolean;
   cleanLinksAuto?: boolean;
   diskAlerts?: boolean;
   gameEnabled?: boolean;
@@ -232,7 +233,7 @@ export interface QuickContext {
   site: string;
 }
 export interface ShortcutInfo {
-  id: 'quick_download' | 'open_app' | 'clipboard' | 'translate_replace' | 'translate_popup' | 'capture_text' | 'launcher' | 'notes' | 'pin_top' | 'pick_color' | 'paste_plain' | 'clean_link' | 'screenshot' | 'record';
+  id: 'wheel' | 'quick_download' | 'open_app' | 'clipboard' | 'translate_replace' | 'translate_popup' | 'capture_text' | 'launcher' | 'notes' | 'pin_top' | 'pick_color' | 'paste_plain' | 'clean_link' | 'screenshot' | 'record';
   accelerator: string;
   error: string | null;
 }
@@ -2170,4 +2171,71 @@ export function onMobileMicDriverProgress(
   handler: (ev: MobileMicDriverProgress) => void,
 ): Promise<UnlistenFn> {
   return listen<MobileMicDriverProgress>('mobile://mic-driver-progress', (e) => handler(e.payload));
+}
+
+export type WheelContextKind =
+  | 'recording'
+  | 'archive_files'
+  | 'selected_files'
+  | 'selected_folders'
+  | 'media_url'
+  | 'tracking_url'
+  | 'web_url'
+  | 'json_text'
+  | 'color_text'
+  | 'selected_text'
+  | 'clipboard_image'
+  | 'clipboard_files'
+  | 'clipboard_text'
+  | 'pinned_window'
+  | 'window'
+  | 'idle';
+
+export interface WheelContextSummary {
+  kind: WheelContextKind;
+  label: string;
+  detail: string;
+  app_name: string;
+  highlighted_count: number;
+}
+
+export interface WheelItem {
+  id: string;
+  ring: 'inner' | 'outer';
+  label: string;
+  description: string;
+  icon: string;
+  shortcut: string;
+  highlighted: boolean;
+  priority: number;
+  reason: string | null;
+  urgent: boolean;
+}
+
+export interface WheelPayload {
+  summary: WheelContextSummary;
+  items: WheelItem[];
+  launcher_shortcut: string;
+  wheel_shortcut: string;
+  open_app_shortcut: string;
+  is_windows: boolean;
+}
+
+export interface WheelHandoff {
+  target: string;
+  mode: string | null;
+  text: string | null;
+  paths: string[];
+}
+
+export const wheelIpc = {
+  context: () => invoke<WheelPayload | null>('wh_context'),
+  ready: () => invoke<void>('wh_ready'),
+  close: () => invoke<void>('wh_close'),
+  run: (action: string) => invoke<void>('wh_run', { action }),
+  takeHandoff: (target: string) => invoke<WheelHandoff | null>('wh_take_handoff', { target }),
+};
+
+export function onWheelHandoff(handler: (target: string) => void): Promise<UnlistenFn> {
+  return listen<string>('wheel://handoff', (e) => handler(e.payload));
 }

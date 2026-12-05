@@ -15,6 +15,7 @@ import ShotEditor from './ShotEditor.svelte';
 import ShotPanel from './ShotPanel.svelte';
 import Toast from './Toast.svelte';
 import TranslatePanel from './TranslatePanel.svelte';
+import WheelPanel from './WheelPanel.svelte';
 
 /** One small page for NomNom's little windows. `?kind=` says which one this is. */
 const kind = new URLSearchParams(location.search).get('kind') ?? 'toast';
@@ -35,6 +36,6 @@ ipc
   })
   .catch(() => {});
 
-const views: Record<string, Component> = { toast: Toast, clipboard: ClipboardPanel, translate: TranslatePanel, ocr: OcrPanel, launcher: LauncherPanel, picker: PickerPanel, shot: ShotPanel, shotedit: ShotEditor };
+const views: Record<string, Component> = { toast: Toast, clipboard: ClipboardPanel, translate: TranslatePanel, ocr: OcrPanel, launcher: LauncherPanel, picker: PickerPanel, shot: ShotPanel, shotedit: ShotEditor, wheel: WheelPanel };
 mount(views[kind] ?? Toast, { target: document.getElementById('app')! });
 i18n.start('auto');

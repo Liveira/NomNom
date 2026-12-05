@@ -72,6 +72,7 @@ pub struct SettingsPatch {
     phone_dir: Option<String>,
     phone_idle_minutes: Option<u32>,
     launcher_on: Option<bool>,
+    wheel_on: Option<bool>,
     clean_links_auto: Option<bool>,
     disk_alerts: Option<bool>,
     game_enabled: Option<bool>,
@@ -310,6 +311,9 @@ pub fn update_settings(
             if let Some(v) = patch.launcher_on {
                 s.shortcuts.launcher_on = v;
             }
+            if let Some(v) = patch.wheel_on {
+                s.shortcuts.wheel_on = v;
+            }
             if let Some(v) = patch.text_ocr {
                 s.text.ocr = v;
             }
@@ -367,6 +371,7 @@ pub fn update_settings(
         || patch.text_enabled.is_some()
         || patch.text_ocr.is_some()
         || patch.launcher_on.is_some()
+        || patch.wheel_on.is_some()
         || patch.sidebar_tools.is_some()
     {
         crate::shortcuts::sync(&app);
@@ -418,6 +423,7 @@ pub fn shortcuts_status(state: State<'_, AppState>) -> Vec<ShortcutInfo> {
     let s = state.settings.get().shortcuts;
     let errors = state.shortcut_errors.lock().unwrap();
     [
+        (crate::shortcuts::WHEEL, s.wheel),
         (crate::shortcuts::QUICK, s.quick_download),
         (crate::shortcuts::OPEN, s.open_app),
         (crate::shortcuts::CLIPBOARD, s.clipboard),

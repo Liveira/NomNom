@@ -57,6 +57,8 @@ fn system_lang() -> Lang {
 /// (English, Português, Español)
 const TABLE: &[(&str, &str, &str)] = &[
     ("Open NomNom", "Abrir o NomNom", "Abrir NomNom"),
+    ("Open Tool Wheel", "Abrir Roda de Ferramentas", "Abrir Rueda de Herramientas"),
+    ("Saved to Notes", "Salvo nas Notas", "Guardado en Notas"),
     (
         "Nothing downloading",
         "Nada sendo baixado",

@@ -16,40 +16,57 @@ fn say(app: &AppHandle, kind: &str, title: &str, body: &str) {
     );
 }
 
-/// Keeps the window that has the keyboard above the others, or lets it go back.
-pub fn pin_top(app: &AppHandle) {
+/// Keeps a specific window (captured before opening the wheel) above the others, or unpins it.
+pub fn pin_hwnd(app: &AppHandle, hwnd: isize) {
     #[cfg(windows)]
     {
         let app = app.clone();
-        // The shortcut's keys are still down; the window call itself is instant.
-        std::thread::spawn(move || match nomnom_win::window::toggle_topmost() {
-            Some(p) => {
-                let title: String = p.title.chars().take(80).collect();
-                let lang = lang_of(&app.state::<AppState>().settings.get());
-                let head = if p.on_top {
-                    tr(lang, "Pinned on top")
-                } else {
-                    tr(lang, "Not on top any more")
-                };
-                toast::show(&app, Toast::new("info", head, title).opens("mini"));
+        std::thread::spawn(move || {
+            let result = if hwnd != 0 {
+                nomnom_win::window::toggle_topmost_hwnd(hwnd)
+            } else {
+                nomnom_win::window::toggle_topmost()
+            };
+            match result {
+                Some(p) => {
+                    let title: String = p.title.chars().take(80).collect();
+                    let lang = lang_of(&app.state::<AppState>().settings.get());
+                    let head = if p.on_top {
+                        tr(lang, "Pinned on top")
+                    } else {
+                        tr(lang, "Not on top any more")
+                    };
+                    toast::show(&app, Toast::new("info", head, title).opens("mini"));
+                }
+                None => say(&app, "info", "NomNom", "There is no window to pin."),
             }
-            None => say(&app, "info", "NomNom", "There is no window to pin."),
         });
     }
     #[cfg(not(windows))]
-    say(
-        app,
-        "info",
-        "NomNom",
-        "Pinning windows works on Windows only.",
-    );
+    {
+        let _ = hwnd;
+        say(
+            app,
+            "info",
+            "NomNom",
+            "Pinning windows works on Windows only.",
+        );
+    }
 }
 
-/// Takes the tracking off the link on the clipboard.
-pub fn clean_clipboard(app: &AppHandle) {
-    let text = match app.clipboard().read_text() {
-        Ok(t) if !t.trim().is_empty() => t,
-        _ => return say(app, "info", "NomNom", "The clipboard has no text."),
+/// Keeps the window that has the keyboard above the others, or lets it go back.
+pub fn pin_top(app: &AppHandle) {
+    pin_hwnd(app, 0);
+}
+
+/// Takes the tracking off `candidate` (when given) or the link on the clipboard.
+pub fn clean_text(app: &AppHandle, candidate: Option<String>) {
+    let text = match candidate.filter(|s| !s.trim().is_empty()) {
+        Some(t) => t,
+        None => match app.clipboard().read_text() {
+            Ok(t) if !t.trim().is_empty() => t,
+            _ => return say(app, "info", "NomNom", "The clipboard has no text."),
+        },
     };
     match links::clean(&text) {
         Some(clean) => {
@@ -67,9 +84,14 @@ pub fn clean_clipboard(app: &AppHandle) {
     }
 }
 
-/// Pastes what is on the clipboard with no formatting: only its text.
+/// Takes the tracking off the link on the clipboard.
+pub fn clean_clipboard(app: &AppHandle) {
+    clean_text(app, None);
+}
+
+/// Pastes clipboard text without formatting into `hwnd` (or the foreground window when `hwnd == 0`).
 #[cfg(windows)]
-pub fn paste_plain(app: &AppHandle) {
+pub fn paste_plain_into(app: &AppHandle, hwnd: isize) {
     let text = match app.clipboard().read_text() {
         Ok(t) if !t.is_empty() => t,
         _ => return say(app, "info", "NomNom", "The clipboard has no text."),
@@ -78,11 +100,23 @@ pub fn paste_plain(app: &AppHandle) {
     if app.clipboard().write_text(text).is_err() {
         return;
     }
-    std::thread::spawn(|| {
-        // Ctrl+Alt+Shift+V is still held: wait for it to be let go, or the paste reads as that.
+    std::thread::spawn(move || {
         nomnom_win::clipboard::wait_modifiers_released(1500);
-        nomnom_win::clipboard::press_paste();
+        if hwnd != 0 {
+            nomnom_win::clipboard::paste_into(hwnd);
+        } else {
+            nomnom_win::clipboard::press_paste();
+        }
     });
+}
+
+#[cfg(not(windows))]
+pub fn paste_plain_into(_app: &AppHandle, _hwnd: isize) {}
+
+/// Pastes what is on the clipboard with no formatting: only its text.
+#[cfg(windows)]
+pub fn paste_plain(app: &AppHandle) {
+    paste_plain_into(app, 0);
 }
 
 /// Plain paste is a Windows tool; its shortcut is never taken elsewhere.

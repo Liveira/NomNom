@@ -3,7 +3,7 @@
 use crate::state::AppState;
 use rusqlite::params;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -111,6 +111,36 @@ pub fn nt_save(
                 .map_err(|e| e.to_string())?
         }
     };
+    let _ = app.emit("notes://changed", ());
+    Ok(saved)
+}
+
+/// Saves a note directly from outside the Notes page (e.g. captured text from the radial wheel).
+pub fn quick_save(app: &AppHandle, raw: &str) -> CmdResult<i64> {
+    let text = raw.trim_end().to_string();
+    if text.trim().is_empty() {
+        return Err("The note is empty.".into());
+    }
+    let text: String = text.chars().take(MAX_CHARS).collect();
+    let state = app.state::<AppState>();
+    let count: i64 = state
+        .db
+        .with(|c| c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0)))
+        .map_err(|e| e.to_string())?;
+    if count >= MAX_NOTES {
+        return Err("There are too many notes. Delete some first.".into());
+    }
+    let t = now();
+    let saved = state
+        .db
+        .with(|c| {
+            c.execute(
+                "INSERT INTO notes(text, pinned, created_at, updated_at) VALUES (?1, 0, ?2, ?2)",
+                params![text, t],
+            )?;
+            Ok(c.last_insert_rowid())
+        })
+        .map_err(|e| e.to_string())?;
     let _ = app.emit("notes://changed", ());
     Ok(saved)
 }

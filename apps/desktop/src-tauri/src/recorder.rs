@@ -313,6 +313,18 @@ pub async fn rec_stop(app: AppHandle) -> CmdResult<String> {
     }
 }
 
+/// Whether a screen recording is running right now.
+pub fn is_recording() -> bool {
+    #[cfg(windows)]
+    {
+        imp::status().recording
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// The shortcut: stops a recording, or starts one on a chosen area.
 pub fn toggle(app: &AppHandle) {
     #[cfg(windows)]
