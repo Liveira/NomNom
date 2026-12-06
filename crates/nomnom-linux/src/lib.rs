@@ -3,6 +3,7 @@
 //! right-click actions for KDE Dolphin (`kio/servicemenus`), GNOME Files/Nautilus, and Nemo.
 
 pub mod autostart;
+pub mod context;
 pub mod native_host;
 pub mod shell_menu;
 pub mod startup;

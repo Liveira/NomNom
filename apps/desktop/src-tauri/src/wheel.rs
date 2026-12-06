@@ -170,9 +170,8 @@ fn looks_like_json(trimmed: &str) -> bool {
     if trimmed.len() < 2 || trimmed.len() > 200_000 {
         return false;
     }
-    let starts_container =
-        (trimmed.starts_with('{') && trimmed.ends_with('}'))
-            || (trimmed.starts_with('[') && trimmed.ends_with(']'));
+    let starts_container = (trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'));
     starts_container && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
 }
 
@@ -213,9 +212,7 @@ fn looks_like_url_encoded(trimmed: &str) -> bool {
     let mut hits = 0usize;
     let mut i = 0;
     while i + 2 < bytes.len() {
-        if bytes[i] == b'%'
-            && bytes[i + 1].is_ascii_hexdigit()
-            && bytes[i + 2].is_ascii_hexdigit()
+        if bytes[i] == b'%' && bytes[i + 1].is_ascii_hexdigit() && bytes[i + 2].is_ascii_hexdigit()
         {
             hits += 1;
             i += 3;
@@ -383,32 +380,55 @@ fn analyze_files(paths: &[String]) -> FileAnalysis {
 fn friendly_app_name(exe: &str, title: &str) -> String {
     let lower = exe.to_ascii_lowercase();
     let known = match lower.as_str() {
-        "chrome.exe" => Some("Chrome"),
-        "msedge.exe" => Some("Edge"),
-        "firefox.exe" => Some("Firefox"),
-        "brave.exe" => Some("Brave"),
-        "opera.exe" => Some("Opera"),
-        "vivaldi.exe" => Some("Vivaldi"),
+        "chrome.exe" | "chrome" | "google-chrome" | "google-chrome-stable" => Some("Chrome"),
+        "chromium" | "chromium-browser" => Some("Chromium"),
+        "msedge.exe" | "microsoft-edge" => Some("Edge"),
+        "firefox.exe" | "firefox" | "firefox-esr" | "firefox-bin" | "org.mozilla.firefox" => {
+            Some("Firefox")
+        }
+        "librewolf.exe" | "librewolf" => Some("LibreWolf"),
+        "floorp.exe" | "floorp" => Some("Floorp"),
+        "zen.exe" | "zen" | "zen-browser" | "zen-alpha" => Some("Zen"),
+        "brave.exe" | "brave" | "brave-browser" => Some("Brave"),
+        "opera.exe" | "opera" => Some("Opera"),
+        "vivaldi.exe" | "vivaldi" | "vivaldi-bin" | "vivaldi-stable" => Some("Vivaldi"),
         "arc.exe" => Some("Arc"),
-        "code.exe" => Some("VS Code"),
-        "cursor.exe" => Some("Cursor"),
+        "code.exe" | "code" | "code-oss" | "codium" | "vscodium" => Some("VS Code"),
+        "cursor.exe" | "cursor" => Some("Cursor"),
+        "zed.exe" | "zed" | "zed-editor" | "dev.zed.zed" => Some("Zed"),
+        "kate" | "org.kde.kate" => Some("Kate"),
         "explorer.exe" => Some("Explorer"),
-        "files.exe" => Some("Files"),
-        "windowsterminal.exe" => Some("Terminal"),
-        "powershell.exe" | "pwsh.exe" => Some("PowerShell"),
+        "files.exe" | "nautilus" | "org.gnome.nautilus" => Some("Files"),
+        "dolphin" | "org.kde.dolphin" => Some("Dolphin"),
+        "nemo" => Some("Nemo"),
+        "thunar" => Some("Thunar"),
+        "pcmanfm" | "pcmanfm-qt" => Some("PCManFM"),
+        "caja" => Some("Caja"),
+        "windowsterminal.exe" | "gnome-terminal" | "gnome-terminal-server" | "kgx" | "ptyxis" => {
+            Some("Terminal")
+        }
+        "konsole" | "org.kde.konsole" => Some("Konsole"),
+        "kitty" => Some("Kitty"),
+        "alacritty" => Some("Alacritty"),
+        "wezterm-gui.exe" | "wezterm" | "wezterm-gui" => Some("WezTerm"),
+        "ghostty" | "com.mitchellh.ghostty" => Some("Ghostty"),
+        "foot" | "footclient" => Some("Foot"),
+        "powershell.exe" | "pwsh.exe" | "pwsh" => Some("PowerShell"),
         "cmd.exe" => Some("Command Prompt"),
         "notepad.exe" => Some("Notepad"),
         "notepad++.exe" => Some("Notepad++"),
-        "discord.exe" => Some("Discord"),
-        "slack.exe" => Some("Slack"),
-        "telegram.exe" => Some("Telegram"),
+        "discord.exe" | "discord" => Some("Discord"),
+        "slack.exe" | "slack" => Some("Slack"),
+        "telegram.exe" | "telegram-desktop" => Some("Telegram"),
         "whatsapp.exe" => Some("WhatsApp"),
-        "spotify.exe" => Some("Spotify"),
+        "spotify.exe" | "spotify" => Some("Spotify"),
         "winword.exe" => Some("Word"),
         "excel.exe" => Some("Excel"),
         "powerpnt.exe" => Some("PowerPoint"),
-        "obs64.exe" => Some("OBS Studio"),
-        "nomnom.exe" => Some("NomNom"),
+        "gimp" | "gimp-2.10" | "gimp-3.0" => Some("GIMP"),
+        "blender" | "blender.exe" => Some("Blender"),
+        "obs64.exe" | "obs" => Some("OBS Studio"),
+        "nomnom.exe" | "nomnom" => Some("NomNom"),
         _ => None,
     };
     if let Some(name) = known {
@@ -437,7 +457,10 @@ fn clip_preview(text: &str, max_chars: usize) -> String {
     } else {
         format!(
             "{}…",
-            single.chars().take(max_chars.saturating_sub(1)).collect::<String>()
+            single
+                .chars()
+                .take(max_chars.saturating_sub(1))
+                .collect::<String>()
         )
     }
 }
@@ -449,7 +472,11 @@ fn format_files_detail(files: &FileAnalysis) -> String {
     if files.total == 1 {
         clip_preview(&files.first_name, 30)
     } else {
-        format!("{} +{}", clip_preview(&files.first_name, 20), files.total - 1)
+        format!(
+            "{} +{}",
+            clip_preview(&files.first_name, 20),
+            files.total - 1
+        )
     }
 }
 
@@ -540,13 +567,14 @@ pub fn build_payload(ctx: &RawContext, shortcuts: &Shortcuts, is_windows: bool) 
     };
 
     // 4. Quick Download (inner)
-    let (dl_p, dl_r) = if let Some(site) = sel_text_info.as_ref().and_then(|t| t.media_site.as_deref()) {
-        (3, Some(site))
-    } else if let Some(site) = cb_text_info.as_ref().and_then(|t| t.media_site.as_deref()) {
-        (3, Some(site))
-    } else {
-        (0, None)
-    };
+    let (dl_p, dl_r) =
+        if let Some(site) = sel_text_info.as_ref().and_then(|t| t.media_site.as_deref()) {
+            (3, Some(site))
+        } else if let Some(site) = cb_text_info.as_ref().and_then(|t| t.media_site.as_deref()) {
+            (3, Some(site))
+        } else {
+            (0, None)
+        };
 
     // 5. Read text / OCR (inner)
     let (ocr_p, ocr_r) = if ctx.clipboard_has_image {
@@ -578,7 +606,12 @@ pub fn build_payload(ctx: &RawContext, shortcuts: &Shortcuts, is_windows: bool) 
     // 8. Pin window on top (outer)
     let (pin_p, pin_r) = if ctx.is_topmost && !ctx.is_shell {
         (3, Some("Pinned on top"))
-    } else if !ctx.is_shell && !has_sel_text && !has_sel_files && !ctx.clipboard_has_image && dl_p == 0 {
+    } else if !ctx.is_shell
+        && !has_sel_text
+        && !has_sel_files
+        && !ctx.clipboard_has_image
+        && dl_p == 0
+    {
         (1, Some("Keep above others"))
     } else {
         (0, None)
@@ -624,7 +657,10 @@ pub fn build_payload(ctx: &RawContext, shortcuts: &Shortcuts, is_windows: bool) 
     };
 
     // 13. ZIP Archives (outer)
-    let (zip_p, zip_r) = if has_sel_files && sel_files_info.zips > 0 && sel_files_info.total == sel_files_info.zips {
+    let (zip_p, zip_r) = if has_sel_files
+        && sel_files_info.zips > 0
+        && sel_files_info.total == sel_files_info.zips
+    {
         (3, Some("Open ZIP"))
     } else if has_sel_files {
         (
@@ -638,11 +674,13 @@ pub fn build_payload(ctx: &RawContext, shortcuts: &Shortcuts, is_windows: bool) 
     } else if cb_files_info.total > 0 {
         (
             2,
-            Some(if cb_files_info.zips > 0 && cb_files_info.total == cb_files_info.zips {
-                "Open copied ZIP"
-            } else {
-                "Pack copied files"
-            }),
+            Some(
+                if cb_files_info.zips > 0 && cb_files_info.total == cb_files_info.zips {
+                    "Open copied ZIP"
+                } else {
+                    "Pack copied files"
+                },
+            ),
         )
     } else {
         (0, None)
@@ -747,13 +785,21 @@ pub fn build_payload(ctx: &RawContext, shortcuts: &Shortcuts, is_windows: bool) 
         make(
             "record",
             "inner",
-            if ctx.recording_active { "Stop rec" } else { "Record" },
+            if ctx.recording_active {
+                "Stop rec"
+            } else {
+                "Record"
+            },
             if ctx.recording_active {
                 "Stop the active screen recording"
             } else {
                 "Record a region of the screen"
             },
-            if ctx.recording_active { "square" } else { "record" },
+            if ctx.recording_active {
+                "square"
+            } else {
+                "record"
+            },
             &shortcuts.record,
             rec_p,
             rec_r,
@@ -774,7 +820,11 @@ pub fn build_payload(ctx: &RawContext, shortcuts: &Shortcuts, is_windows: bool) 
         make(
             "pin_top",
             "outer",
-            if ctx.is_topmost { "Unpin" } else { "Pin window" },
+            if ctx.is_topmost {
+                "Unpin"
+            } else {
+                "Pin window"
+            },
             if ctx.is_topmost {
                 "Let the active window return to normal"
             } else {
@@ -884,12 +934,11 @@ pub fn build_payload(ctx: &RawContext, shortcuts: &Shortcuts, is_windows: bool) 
 
     // Determine primary ContextSummary for the center hub.
     let (kind, label, detail) = if ctx.recording_active {
-        (
-            ContextKind::Recording,
-            "Recording active",
-            app_name.clone(),
-        )
-    } else if has_sel_files && sel_files_info.zips > 0 && sel_files_info.total == sel_files_info.zips {
+        (ContextKind::Recording, "Recording active", app_name.clone())
+    } else if has_sel_files
+        && sel_files_info.zips > 0
+        && sel_files_info.total == sel_files_info.zips
+    {
         (
             ContextKind::ArchiveFiles,
             "Selected ZIP",
@@ -1050,9 +1099,8 @@ fn capture_context(app: &AppHandle) -> RawContext {
     // - Never send Ctrl+C to taskbar shell surfaces
     // - Never clobber an image already on the clipboard outside file managers
     let is_taskbar = ctx.is_shell && !ctx.is_desktop;
-    let can_probe = !ctx.is_terminal
-        && !is_taskbar
-        && !(ctx.clipboard_has_image && !ctx.is_file_manager);
+    let can_probe =
+        !ctx.is_terminal && !is_taskbar && !(ctx.clipboard_has_image && !ctx.is_file_manager);
 
     if can_probe && nomnom_win::clipboard::wait_modifiers_released(450) {
         let prior_text = ctx.clipboard_text.clone();
@@ -1098,16 +1146,44 @@ fn capture_context(app: &AppHandle) -> RawContext {
 
 #[cfg(not(windows))]
 fn capture_context(app: &AppHandle) -> RawContext {
-    let clipboard_text = app
-        .clipboard()
-        .read_text()
-        .ok()
-        .filter(|s| !s.trim().is_empty());
-    RawContext {
-        clipboard_text,
+    let mut ctx = RawContext {
         recording_active: crate::recorder::is_recording(),
         ..Default::default()
+    };
+
+    if let Some(fg) = nomnom_linux::context::foreground_info() {
+        ctx.source_hwnd = fg.window_id;
+        ctx.app_title = fg.title;
+        ctx.app_exe = if !fg.exe_name.is_empty() {
+            fg.exe_name
+        } else {
+            fg.class
+        };
+        ctx.is_topmost = fg.is_topmost;
+        ctx.is_shell = fg.is_shell;
+        ctx.is_desktop = fg.is_desktop;
+        ctx.is_terminal = fg.is_terminal;
+        ctx.is_file_manager = fg.is_file_manager;
+        ctx.is_browser = fg.is_browser;
+        ctx.is_editor = fg.is_editor;
     }
+
+    let cb = nomnom_linux::context::read_clipboard_context();
+    ctx.selected_text = cb.selected_text;
+    ctx.selected_files = cb.selected_files;
+    ctx.clipboard_files = cb.clipboard_files;
+    ctx.clipboard_has_image = cb.clipboard_has_image;
+    ctx.clipboard_text = cb.clipboard_text.or_else(|| {
+        if ctx.clipboard_has_image || !ctx.clipboard_files.is_empty() {
+            return None;
+        }
+        app.clipboard()
+            .read_text()
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+    });
+
+    ctx
 }
 
 // ---- Window open / close / placement ---------------------------------------------------------------
@@ -1161,20 +1237,17 @@ pub fn toggle(app: &AppHandle) {
         #[cfg(not(target_os = "linux"))]
         let see_through = true;
 
-        let built = WebviewWindowBuilder::new(
-            &app,
-            LABEL,
-            WebviewUrl::App("panel.html?kind=wheel".into()),
-        )
-        .title("NomNom tool wheel")
-        .inner_size(WIDTH, HEIGHT)
-        .decorations(false)
-        .transparent(see_through)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .visible(false);
+        let built =
+            WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("panel.html?kind=wheel".into()))
+                .title("NomNom tool wheel")
+                .inner_size(WIDTH, HEIGHT)
+                .decorations(false)
+                .transparent(see_through)
+                .shadow(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .visible(false);
 
         match shared_webview_args(built).build() {
             Ok(win) => {
@@ -1411,7 +1484,10 @@ pub fn wh_run(app: AppHandle, action: String) {
                     }
                     Err(e) => {
                         let lang = lang_of(&app.state::<AppState>().settings.get());
-                        toast::show(&app, Toast::new("error", tr(lang, "Notes"), e).opens("notes"));
+                        toast::show(
+                            &app,
+                            Toast::new("error", tr(lang, "Notes"), e).opens("notes"),
+                        );
                     }
                 }
             } else {

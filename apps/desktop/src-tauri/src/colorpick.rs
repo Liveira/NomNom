@@ -15,15 +15,30 @@ fn valid_hex(s: &str) -> bool {
 
 #[cfg(not(windows))]
 pub fn start(app: &AppHandle) {
-    let lang = lang_of(&app.state::<AppState>().settings.get());
-    toast::show(
-        app,
-        Toast::new(
-            "info",
-            "NomNom",
-            tr(lang, "Picking a colour works on Windows only."),
-        ),
-    );
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let picked = tokio::task::spawn_blocking(nomnom_linux::context::pick_color_hex)
+            .await
+            .ok();
+        let lang = lang_of(&app.state::<AppState>().settings.get());
+        match picked {
+            Some(Ok(hex)) => {
+                let _ = app.clipboard().write_text(hex.clone());
+                toast::show(
+                    &app,
+                    Toast::new("success", tr(lang, "Colour copied"), hex).opens("mini"),
+                );
+            }
+            Some(Err(msg)) => {
+                toast::show(
+                    &app,
+                    Toast::new("info", "NomNom", tr(lang, &msg)).opens("mini"),
+                );
+            }
+            None => {}
+        }
+    });
 }
 
 #[cfg(windows)]

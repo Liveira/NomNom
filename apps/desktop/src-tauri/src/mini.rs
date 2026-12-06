@@ -44,12 +44,12 @@ pub fn pin_hwnd(app: &AppHandle, hwnd: isize) {
     }
     #[cfg(not(windows))]
     {
-        let _ = hwnd;
-        say(
-            app,
-            "info",
-            "NomNom",
-            "Pinning windows works on Windows only.",
+        let app = app.clone();
+        std::thread::spawn(
+            move || match nomnom_linux::context::toggle_pin_window(hwnd) {
+                Ok(msg) => say(&app, "info", "Window pin toggled", &msg),
+                Err(msg) => say(&app, "info", "NomNom", &msg),
+            },
         );
     }
 }
@@ -111,7 +111,27 @@ pub fn paste_plain_into(app: &AppHandle, hwnd: isize) {
 }
 
 #[cfg(not(windows))]
-pub fn paste_plain_into(_app: &AppHandle, _hwnd: isize) {}
+pub fn paste_plain_into(app: &AppHandle, hwnd: isize) {
+    let text = match app.clipboard().read_text() {
+        Ok(t) if !t.is_empty() => t,
+        _ => return say(app, "info", "NomNom", "The clipboard has no text."),
+    };
+    crate::clipboard::suppress(2500);
+    if app.clipboard().write_text(text).is_err() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if !nomnom_linux::context::paste_plain_x11(hwnd) {
+            say(
+                &app,
+                "success",
+                "Plain text copied",
+                "Press Ctrl+V to paste without formatting.",
+            );
+        }
+    });
+}
 
 /// Pastes what is on the clipboard with no formatting: only its text.
 #[cfg(windows)]
@@ -119,9 +139,10 @@ pub fn paste_plain(app: &AppHandle) {
     paste_plain_into(app, 0);
 }
 
-/// Plain paste is a Windows tool; its shortcut is never taken elsewhere.
 #[cfg(not(windows))]
-pub fn paste_plain(_app: &AppHandle) {}
+pub fn paste_plain(app: &AppHandle) {
+    paste_plain_into(app, 0);
+}
 
 /// Windows: takes the tracking off links as they are copied, when that is switched on.
 #[cfg(windows)]

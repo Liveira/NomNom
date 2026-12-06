@@ -7,11 +7,11 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
     OpenClipboard, RegisterClipboardFormatW,
 };
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
     VIRTUAL_KEY, VK_C, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
 
 /// A number that changes every time anything is copied. Cheap enough to read many times a second.
@@ -39,8 +39,7 @@ const MAX_DROPPED_FILES: u32 = 500;
 pub fn has_image() -> bool {
     // SAFETY: only queries format availability on the clipboard.
     unsafe {
-        IsClipboardFormatAvailable(CF_DIB).is_ok()
-            || IsClipboardFormatAvailable(CF_BITMAP).is_ok()
+        IsClipboardFormatAvailable(CF_DIB).is_ok() || IsClipboardFormatAvailable(CF_BITMAP).is_ok()
     }
 }
 

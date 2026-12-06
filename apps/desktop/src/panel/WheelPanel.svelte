@@ -307,8 +307,18 @@
   }
 
   :global(html[data-opaque]) .shell {
-    background: var(--bg);
+    background: radial-gradient(
+      circle at 50% 45%,
+      color-mix(in srgb, var(--accent) 8%, var(--bg)) 0%,
+      var(--bg) 72%
+    );
+    border: 1px solid var(--border-strong);
+    box-sizing: border-box;
     animation: none;
+  }
+
+  :global(html[data-opaque]) .wheel-stage {
+    filter: none;
   }
 
   @media (prefers-reduced-motion: reduce) {

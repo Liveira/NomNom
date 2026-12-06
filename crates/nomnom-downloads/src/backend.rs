@@ -74,7 +74,10 @@ impl MediaBackend for YtDlpBackend {
         let run = async {
             let (mut out, mut err) = (Vec::new(), String::new());
             let read_out = async {
-                let _ = (&mut stdout).take(MAX_JSON_BYTES).read_to_end(&mut out).await;
+                let _ = (&mut stdout)
+                    .take(MAX_JSON_BYTES)
+                    .read_to_end(&mut out)
+                    .await;
                 let _ = tokio::io::copy(&mut stdout, &mut tokio::io::sink()).await;
             };
             let read_err = async {
@@ -88,7 +91,9 @@ impl MediaBackend for YtDlpBackend {
             Ok(v) => v,
             Err(_) => {
                 child.kill_tree().await;
-                return Err(DlError::Failed("Looking up this link took too long.".into()));
+                return Err(DlError::Failed(
+                    "Looking up this link took too long.".into(),
+                ));
             }
         };
 

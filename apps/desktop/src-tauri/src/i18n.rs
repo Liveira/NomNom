@@ -302,6 +302,41 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Fixar janelas funciona só no Windows.",
         "Fijar ventanas funciona solo en Windows.",
     ),
+    (
+        "Window pin toggled",
+        "Fixação da janela alternada",
+        "Fijación de ventana alternada",
+    ),
+    (
+        "Toggled pin on the active window.",
+        "Fixação alternada na janela ativa.",
+        "Se alternó la fijación en la ventana activa.",
+    ),
+    (
+        "Pinning windows on Linux needs Hyprland, Sway, i3, or wmctrl (X11).",
+        "Fixar janelas no Linux precisa de Hyprland, Sway, i3 ou wmctrl (X11).",
+        "Fijar ventanas en Linux requiere Hyprland, Sway, i3 o wmctrl (X11).",
+    ),
+    (
+        "Plain text copied",
+        "Texto simples copiado",
+        "Texto sin formato copiado",
+    ),
+    (
+        "Press Ctrl+V to paste without formatting.",
+        "Pressione Ctrl+V para colar sem formatação.",
+        "Pulsa Ctrl+V para pegar sin formato.",
+    ),
+    (
+        "To pick a colour on Wayland, install hyprpicker.",
+        "Para escolher uma cor no Wayland, instale o hyprpicker.",
+        "Para elegir un color en Wayland, instala hyprpicker.",
+    ),
+    (
+        "To pick a colour on X11, install xcolor or grabc.",
+        "Para escolher uma cor no X11, instale xcolor ou grabc.",
+        "Para elegir un color en X11, instala xcolor o grabc.",
+    ),
     ("Link cleaned", "Link limpo", "Enlace limpio"),
     (
         "There was no tracking in the link on the clipboard.",

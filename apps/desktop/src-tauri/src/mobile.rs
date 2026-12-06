@@ -1065,7 +1065,11 @@ fn parse_stream_volume(audio_dump: &str, stream_header: &str) -> Option<(u8, u8)
             }
         } else if l.starts_with("Current:") {
             // Current: 2 (speaker): 8, 40000000 (default): 8
-            if let Some(part) = l.split("speaker):").nth(1).or_else(|| l.split("default):").nth(1)) {
+            if let Some(part) = l
+                .split("speaker):")
+                .nth(1)
+                .or_else(|| l.split("default):").nth(1))
+            {
                 let digits: String = part
                     .trim()
                     .chars()
@@ -1119,8 +1123,8 @@ fn escape_adb_input_text(text: &str) -> String {
     for ch in text.chars() {
         match ch {
             ' ' => out.push_str("%s"),
-            '\\' | '"' | '\'' | '&' | '|' | ';' | '(' | ')' | '<' | '>' | '$' | '`' | '*'
-            | '?' | '~' | '#' | '[' | ']' | '{' | '}' | '!' => {
+            '\\' | '"' | '\'' | '&' | '|' | ';' | '(' | ')' | '<' | '>' | '$' | '`' | '*' | '?'
+            | '~' | '#' | '[' | ']' | '{' | '}' | '!' => {
                 out.push('\\');
                 out.push(ch);
             }
@@ -1350,10 +1354,7 @@ pub async fn mob_connect_wifi(
 }
 
 #[tauri::command]
-pub async fn mob_disconnect_wifi(
-    state: State<'_, AppState>,
-    serial: String,
-) -> CmdResult<String> {
+pub async fn mob_disconnect_wifi(state: State<'_, AppState>, serial: String) -> CmdResult<String> {
     let adb = locate_adb(&state)?;
     tokio::task::spawn_blocking(move || run_adb(&adb, &["disconnect", &serial], 8))
         .await
@@ -1407,10 +1408,7 @@ pub async fn mob_enable_wifi(
 }
 
 #[tauri::command]
-pub async fn mob_snapshot(
-    state: State<'_, AppState>,
-    serial: String,
-) -> CmdResult<DeviceSnapshot> {
+pub async fn mob_snapshot(state: State<'_, AppState>, serial: String) -> CmdResult<DeviceSnapshot> {
     let adb = locate_adb(&state)?;
     let muted = muted_set(&state);
     let dismissed = state
@@ -1665,25 +1663,57 @@ pub async fn mob_toggle_control(
         match ctrl.as_str() {
             "dnd" => {
                 let mode = if enabled { "priority" } else { "off" };
-                let _ = adb_shell(&adb, &dev_serial, &format!("cmd notification set_dnd {mode}"), 4);
+                let _ = adb_shell(
+                    &adb,
+                    &dev_serial,
+                    &format!("cmd notification set_dnd {mode}"),
+                    4,
+                );
                 let val = if enabled { "1" } else { "0" };
-                let _ = adb_shell(&adb, &dev_serial, &format!("settings put global zen_mode {val}"), 4);
-                Ok(if enabled { "Do Not Disturb on".into() } else { "Do Not Disturb off".into() })
+                let _ = adb_shell(
+                    &adb,
+                    &dev_serial,
+                    &format!("settings put global zen_mode {val}"),
+                    4,
+                );
+                Ok(if enabled {
+                    "Do Not Disturb on".into()
+                } else {
+                    "Do Not Disturb off".into()
+                })
             }
             "wifi" => {
                 let arg = if enabled { "enable" } else { "disable" };
                 adb_shell(&adb, &dev_serial, &format!("svc wifi {arg}"), 5)?;
-                Ok(if enabled { "Wi-Fi turned on".into() } else { "Wi-Fi turned off".into() })
+                Ok(if enabled {
+                    "Wi-Fi turned on".into()
+                } else {
+                    "Wi-Fi turned off".into()
+                })
             }
             "bluetooth" => {
                 let arg = if enabled { "enable" } else { "disable" };
-                let _ = adb_shell(&adb, &dev_serial, &format!("cmd bluetooth_manager {arg}"), 5);
+                let _ = adb_shell(
+                    &adb,
+                    &dev_serial,
+                    &format!("cmd bluetooth_manager {arg}"),
+                    5,
+                );
                 let _ = adb_shell(&adb, &dev_serial, &format!("svc bluetooth {arg}"), 5);
-                Ok(if enabled { "Bluetooth turned on".into() } else { "Bluetooth turned off".into() })
+                Ok(if enabled {
+                    "Bluetooth turned on".into()
+                } else {
+                    "Bluetooth turned off".into()
+                })
             }
             "hotspot" => {
                 if enabled {
-                    let res = adb_shell(&adb, &dev_serial, "cmd wifi start-softap NomNomSpot open", 5);
+                    let res = adb_shell(
+                        &adb,
+                        &dev_serial,
+                        "cmd wifi start-softap NomNomSpot open",
+                        5,
+                    );
                     if res.is_err() {
                         let _ = adb_shell(
                             &adb,
@@ -1709,14 +1739,13 @@ pub async fn mob_toggle_control(
                 )
                 .is_ok();
                 if !clicked {
-                    let _ = adb_shell(
-                        &adb,
-                        &dev_serial,
-                        "cmd statusbar click-tile Flashlight",
-                        4,
-                    );
+                    let _ = adb_shell(&adb, &dev_serial, "cmd statusbar click-tile Flashlight", 4);
                 }
-                Ok(if enabled { "Torch toggled on".into() } else { "Torch toggled off".into() })
+                Ok(if enabled {
+                    "Torch toggled on".into()
+                } else {
+                    "Torch toggled off".into()
+                })
             }
             _ => Err("Unknown control.".into()),
         }
@@ -1795,7 +1824,12 @@ pub async fn mob_mirror(
         let name = device_display_name(&adb_for_name, &s);
         let sz = adb_shell(&adb_for_name, &s, "wm size", 3)
             .ok()
-            .and_then(|t| t.lines().rev().find_map(|l| l.split(':').nth(1)).map(|v| v.trim().replace('x', "×")))
+            .and_then(|t| {
+                t.lines()
+                    .rev()
+                    .find_map(|l| l.split(':').nth(1))
+                    .map(|v| v.trim().replace('x', "×"))
+            })
             .unwrap_or_default();
         (name, sz)
     })
@@ -1908,7 +1942,10 @@ pub async fn mob_mirror(
         let detail = if size_label.is_empty() {
             format!("With {name_watch} · {}", format_duration_short(secs))
         } else {
-            format!("With {name_watch} · {size_label} · {}", format_duration_short(secs))
+            format!(
+                "With {name_watch} · {size_label} · {}",
+                format_duration_short(secs)
+            )
         };
         let st = app_watch.state::<AppState>();
         record_timeline(
@@ -2436,7 +2473,10 @@ pub async fn mob_notification_action(
                     rusqlite::params![package, now()],
                 )
             });
-            Ok(format!("Muted notifications from {}", friendly_app_name(&package)))
+            Ok(format!(
+                "Muted notifications from {}",
+                friendly_app_name(&package)
+            ))
         }
         "unmute" => {
             let _ = state.db.with(|c| {
@@ -2458,7 +2498,10 @@ pub async fn mob_notification_action(
                     let _ = adb_shell(
                         &adb,
                         &s,
-                        &format!("cmd notification snooze --for 3600000 {}", shell_single_quote(&k)),
+                        &format!(
+                            "cmd notification snooze --for 3600000 {}",
+                            shell_single_quote(&k)
+                        ),
                         4,
                     );
                 })
@@ -2500,7 +2543,10 @@ pub async fn mob_notification_action(
                 adb_shell(
                     &adb,
                     &s,
-                    &format!("monkey -p {} -c android.intent.category.LAUNCHER 1", shell_single_quote(&pkg)),
+                    &format!(
+                        "monkey -p {} -c android.intent.category.LAUNCHER 1",
+                        shell_single_quote(&pkg)
+                    ),
                     6,
                 )
             })
@@ -2517,7 +2563,10 @@ pub async fn mob_notification_action(
                 let _ = adb_shell(
                     &adb,
                     &s,
-                    &format!("monkey -p {} -c android.intent.category.LAUNCHER 1", shell_single_quote(&pkg)),
+                    &format!(
+                        "monkey -p {} -c android.intent.category.LAUNCHER 1",
+                        shell_single_quote(&pkg)
+                    ),
                     6,
                 );
                 if !text.trim().is_empty() {
@@ -2638,10 +2687,7 @@ pub async fn mob_send_sms(
 }
 
 #[tauri::command]
-pub async fn mob_calls(
-    state: State<'_, AppState>,
-    serial: String,
-) -> CmdResult<Vec<CallLogEntry>> {
+pub async fn mob_calls(state: State<'_, AppState>, serial: String) -> CmdResult<Vec<CallLogEntry>> {
     let adb = locate_adb(&state)?;
     tokio::task::spawn_blocking(move || -> CmdResult<Vec<CallLogEntry>> {
         let out = adb_shell(
@@ -3037,14 +3083,23 @@ pub async fn mob_install_apk(
     let adb = locate_adb(&state)?;
     let p = path.clone();
     let s = serial.clone();
-    let out = tokio::task::spawn_blocking(move || run_adb(&adb, &["-s", &s, "install", "-r", &p], 90))
-        .await
-        .map_err(|e| e.to_string())??;
+    let out =
+        tokio::task::spawn_blocking(move || run_adb(&adb, &["-s", &s, "install", "-r", &p], 90))
+            .await
+            .map_err(|e| e.to_string())??;
     let fname = Path::new(&path)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or(path);
-    record_timeline(&state, &app, &serial, &serial, "app", "Installed APK", &fname);
+    record_timeline(
+        &state,
+        &app,
+        &serial,
+        &serial,
+        "app",
+        "Installed APK",
+        &fname,
+    );
     Ok(out.trim().to_string())
 }
 
@@ -3058,9 +3113,10 @@ pub async fn mob_uninstall_app(
     let adb = locate_adb(&state)?;
     let pkg = package.clone();
     let s = serial.clone();
-    let out = tokio::task::spawn_blocking(move || run_adb(&adb, &["-s", &s, "uninstall", &pkg], 30))
-        .await
-        .map_err(|e| e.to_string())??;
+    let out =
+        tokio::task::spawn_blocking(move || run_adb(&adb, &["-s", &s, "uninstall", &pkg], 30))
+            .await
+            .map_err(|e| e.to_string())??;
     record_timeline(
         &state,
         &app,
@@ -3101,7 +3157,9 @@ pub fn mob_timeline(state: State<'_, AppState>, limit: Option<usize>) -> Vec<Tim
 
 #[tauri::command]
 pub fn mob_clear_timeline(app: AppHandle, state: State<'_, AppState>) {
-    let _ = state.db.with(|c| c.execute("DELETE FROM mobile_timeline", []));
+    let _ = state
+        .db
+        .with(|c| c.execute("DELETE FROM mobile_timeline", []));
     let _ = app.emit("mobile://timeline", ());
 }
 
@@ -3205,7 +3263,14 @@ pub fn mob_deck_save(state: State<'_, AppState>, mut item: DeckItem) -> CmdResul
             c.execute(
                 "INSERT OR REPLACE INTO mobile_deck(id, title, icon, kind, payload, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                rusqlite::params![item.id, item.title.trim(), item.icon, item.kind, item.payload, now()],
+                rusqlite::params![
+                    item.id,
+                    item.title.trim(),
+                    item.icon,
+                    item.kind,
+                    item.payload,
+                    now()
+                ],
             )
         })
         .map_err(|e| e.to_string())?;
@@ -3214,7 +3279,9 @@ pub fn mob_deck_save(state: State<'_, AppState>, mut item: DeckItem) -> CmdResul
 
 #[tauri::command]
 pub fn mob_deck_delete(state: State<'_, AppState>, id: String) -> Vec<DeckItem> {
-    let _ = state.db.with(|c| c.execute("DELETE FROM mobile_deck WHERE id = ?1", [&id]));
+    let _ = state
+        .db
+        .with(|c| c.execute("DELETE FROM mobile_deck WHERE id = ?1", [&id]));
     mob_deck_list(state)
 }
 
@@ -3234,9 +3301,7 @@ pub async fn mob_deck_run(
             mob_keyevent(state, serial, item.payload).await?;
             Ok(format!("Ran {}", item.title))
         }
-        "url" => {
-            mob_send_clipboard(app, state, serial, Some(item.payload), Some(true)).await
-        }
+        "url" => mob_send_clipboard(app, state, serial, Some(item.payload), Some(true)).await,
         "app" => {
             mob_launch_app(app, state, serial, item.payload, false).await?;
             Ok(format!("Opened {}", item.title))
@@ -3248,7 +3313,15 @@ pub async fn mob_deck_run(
             let out = tokio::task::spawn_blocking(move || adb_shell(&adb, &s, &cmd, 10))
                 .await
                 .map_err(|e| e.to_string())??;
-            record_timeline(&state, &app, &serial, &serial, "deck", &item.title, &item.payload);
+            record_timeline(
+                &state,
+                &app,
+                &serial,
+                &serial,
+                "deck",
+                &item.title,
+                &item.payload,
+            );
             let summary = out.trim();
             Ok(if summary.is_empty() {
                 format!("Ran {}", item.title)
@@ -3454,7 +3527,11 @@ pub async fn mob_app_action(
     package: String,
     action: String,
 ) -> CmdResult<String> {
-    if package.trim().is_empty() || !package.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+    if package.trim().is_empty()
+        || !package
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
         return Err("Invalid package name.".into());
     }
     let adb = locate_adb(&state)?;
@@ -3649,7 +3726,10 @@ pub async fn mob_fs_push(
             &serial,
             &serial,
             "file",
-            &format!("Uploaded {sent} {}", if sent == 1 { "file" } else { "files" }),
+            &format!(
+                "Uploaded {sent} {}",
+                if sent == 1 { "file" } else { "files" }
+            ),
             &clean,
         );
     }
@@ -3680,7 +3760,15 @@ pub async fn mob_fs_pull(
     .map_err(|e| e.to_string())??;
 
     let name = clean.rsplit('/').next().unwrap_or(&clean);
-    record_timeline(&state, &app, &serial, &serial, "file", &format!("Downloaded {name}"), &saved);
+    record_timeline(
+        &state,
+        &app,
+        &serial,
+        &serial,
+        "file",
+        &format!("Downloaded {name}"),
+        &saved,
+    );
     Ok(saved)
 }
 
@@ -3693,7 +3781,12 @@ pub async fn mob_fs_mkdir(
     let clean = clean_sdcard_path(&path)?;
     let adb = locate_adb(&state)?;
     tokio::task::spawn_blocking(move || {
-        adb_shell(&adb, &serial, &format!("mkdir -p {}", shell_single_quote(&clean)), 6)?;
+        adb_shell(
+            &adb,
+            &serial,
+            &format!("mkdir -p {}", shell_single_quote(&clean)),
+            6,
+        )?;
         Ok(())
     })
     .await
@@ -3735,7 +3828,12 @@ pub async fn mob_fs_delete(
     }
     let adb = locate_adb(&state)?;
     tokio::task::spawn_blocking(move || {
-        adb_shell(&adb, &serial, &format!("rm -rf {}", shell_single_quote(&clean)), 12)?;
+        adb_shell(
+            &adb,
+            &serial,
+            &format!("rm -rf {}", shell_single_quote(&clean)),
+            12,
+        )?;
         Ok(())
     })
     .await
@@ -3748,19 +3846,24 @@ fn parse_meminfo_kb(text: &str) -> (u64, u64) {
     for line in text.lines() {
         let l = line.trim();
         if let Some(rest) = l.strip_prefix("MemTotal:") {
-            total = rest.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            total = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
         } else if let Some(rest) = l.strip_prefix("MemAvailable:") {
-            avail = rest.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            avail = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
         }
     }
     (total, avail)
 }
 
 #[tauri::command]
-pub async fn mob_system_info(
-    state: State<'_, AppState>,
-    serial: String,
-) -> CmdResult<SystemInfo> {
+pub async fn mob_system_info(state: State<'_, AppState>, serial: String) -> CmdResult<SystemInfo> {
     let adb = locate_adb(&state)?;
     tokio::task::spawn_blocking(move || -> CmdResult<SystemInfo> {
         let script = concat!(
@@ -3824,7 +3927,8 @@ pub async fn mob_system_info(
             }
         }
         let (ram_total_kb, ram_avail_kb) = parse_meminfo_kb(sec("MEM", Some("DF")));
-        let (storage_total_kb, storage_used_kb, storage_avail_kb) = parse_df_kb(sec("DF", Some("BAT")));
+        let (storage_total_kb, storage_used_kb, storage_avail_kb) =
+            parse_df_kb(sec("DF", Some("BAT")));
 
         let bat_raw = sec("BAT", Some("SSID"));
         let bat = parse_battery(bat_raw);
@@ -3856,7 +3960,14 @@ pub async fn mob_system_info(
         let wifi_ssid = ssid_line
             .split("SSID:")
             .nth(1)
-            .map(|s| s.split(',').next().unwrap_or("").trim().trim_matches('"').to_string())
+            .map(|s| {
+                s.split(',')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches('"')
+                    .to_string()
+            })
             .filter(|s| !s.is_empty() && s != "<unknown ssid>")
             .unwrap_or_default();
 
@@ -3893,10 +4004,16 @@ pub async fn mob_system_info(
             dark_mode: get("night").to_lowercase().contains("yes"),
             anim_scale: {
                 let a = get("anim");
-                if a.is_empty() || a == "null" { "1.0".into() } else { a }
+                if a.is_empty() || a == "null" {
+                    "1.0".into()
+                } else {
+                    a
+                }
             },
             show_touches: get("touches") == "1",
-            stay_awake_plugged: get("stayon") != "0" && !get("stayon").is_empty() && get("stayon") != "null",
+            stay_awake_plugged: get("stayon") != "0"
+                && !get("stayon").is_empty()
+                && get("stayon") != "null",
         })
     })
     .await
@@ -3919,8 +4036,17 @@ pub async fn mob_set_tweak(
         match t.as_str() {
             "dark_mode" => {
                 let yes = v == "on" || v == "true" || v == "yes";
-                adb_shell(&adb, &s, &format!("cmd uimode night {}", if yes { "yes" } else { "no" }), 5)?;
-                Ok(if yes { "Dark mode enabled".into() } else { "Light mode enabled".into() })
+                adb_shell(
+                    &adb,
+                    &s,
+                    &format!("cmd uimode night {}", if yes { "yes" } else { "no" }),
+                    5,
+                )?;
+                Ok(if yes {
+                    "Dark mode enabled".into()
+                } else {
+                    "Light mode enabled".into()
+                })
             }
             "anim_scale" => {
                 let scale = match v.as_str() {
@@ -3947,7 +4073,9 @@ pub async fn mob_set_tweak(
                     adb_shell(&adb, &s, "wm density reset", 5)?;
                     Ok("Display density reset to default".into())
                 } else {
-                    let dpi: u32 = v.parse().map_err(|_| "Enter a valid DPI number (e.g. 420).")?;
+                    let dpi: u32 = v
+                        .parse()
+                        .map_err(|_| "Enter a valid DPI number (e.g. 420).")?;
                     if !(160..=720).contains(&dpi) {
                         return Err("Choose a safe DPI between 160 and 720.".into());
                     }
@@ -3964,7 +4092,9 @@ pub async fn mob_set_tweak(
                     let ok = clean
                         .split_once('x')
                         .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
-                        .is_some_and(|(w, h)| (480..=3840).contains(&w) && (480..=3840).contains(&h));
+                        .is_some_and(|(w, h)| {
+                            (480..=3840).contains(&w) && (480..=3840).contains(&h)
+                        });
                     if !ok {
                         return Err("Enter resolution like 1080x2340.".into());
                     }
@@ -3974,18 +4104,51 @@ pub async fn mob_set_tweak(
             }
             "show_touches" => {
                 let on = v == "on" || v == "true";
-                adb_shell(&adb, &s, &format!("settings put system show_touches {}", if on { 1 } else { 0 }), 5)?;
-                Ok(if on { "Show touches enabled".into() } else { "Show touches disabled".into() })
+                adb_shell(
+                    &adb,
+                    &s,
+                    &format!(
+                        "settings put system show_touches {}",
+                        if on { 1 } else { 0 }
+                    ),
+                    5,
+                )?;
+                Ok(if on {
+                    "Show touches enabled".into()
+                } else {
+                    "Show touches disabled".into()
+                })
             }
             "stay_awake" => {
                 let on = v == "on" || v == "true";
-                adb_shell(&adb, &s, &format!("svc power stayon {}", if on { "usb" } else { "false" }), 5)?;
-                Ok(if on { "Stay awake while charging enabled".into() } else { "Stay awake disabled".into() })
+                adb_shell(
+                    &adb,
+                    &s,
+                    &format!("svc power stayon {}", if on { "usb" } else { "false" }),
+                    5,
+                )?;
+                Ok(if on {
+                    "Stay awake while charging enabled".into()
+                } else {
+                    "Stay awake disabled".into()
+                })
             }
             "airplane" => {
                 let on = v == "on" || v == "true";
-                adb_shell(&adb, &s, &format!("cmd connectivity airplane-mode {}", if on { "enable" } else { "disable" }), 5)?;
-                Ok(if on { "Airplane mode enabled".into() } else { "Airplane mode disabled".into() })
+                adb_shell(
+                    &adb,
+                    &s,
+                    &format!(
+                        "cmd connectivity airplane-mode {}",
+                        if on { "enable" } else { "disable" }
+                    ),
+                    5,
+                )?;
+                Ok(if on {
+                    "Airplane mode enabled".into()
+                } else {
+                    "Airplane mode disabled".into()
+                })
             }
             _ => Err("Unknown system tweak.".into()),
         }
@@ -4046,7 +4209,11 @@ pub async fn mob_shell(
     command: String,
 ) -> CmdResult<ShellOutput> {
     if command.trim().is_empty() {
-        return Ok(ShellOutput { stdout: String::new(), stderr: String::new(), ok: true });
+        return Ok(ShellOutput {
+            stdout: String::new(),
+            stderr: String::new(),
+            ok: true,
+        });
     }
     let adb = locate_adb(&state)?;
     tokio::task::spawn_blocking(move || -> CmdResult<ShellOutput> {
@@ -4146,7 +4313,11 @@ pub async fn mob_tunnel_add(
     remote_port: u16,
 ) -> CmdResult<Vec<PortTunnel>> {
     let adb = locate_adb(&state)?;
-    let dir = if direction == "forward" { "forward" } else { "reverse" };
+    let dir = if direction == "forward" {
+        "forward"
+    } else {
+        "reverse"
+    };
     let s = serial.clone();
     tokio::task::spawn_blocking(move || -> CmdResult<()> {
         let a = format!("tcp:{remote_port}");
@@ -4185,7 +4356,11 @@ pub async fn mob_tunnel_remove(
     spec: String,
 ) -> CmdResult<Vec<PortTunnel>> {
     let adb = locate_adb(&state)?;
-    let dir = if direction == "forward" { "forward" } else { "reverse" };
+    let dir = if direction == "forward" {
+        "forward"
+    } else {
+        "reverse"
+    };
     let s = serial.clone();
     tokio::task::spawn_blocking(move || -> CmdResult<()> {
         if spec == "all" {
@@ -4200,7 +4375,12 @@ pub async fn mob_tunnel_remove(
     mob_tunnels_list(state, serial).await
 }
 
-fn run_scrcpy_probe(scrcpy: &Path, adb: &Path, args: &[&str], timeout_secs: u64) -> CmdResult<String> {
+fn run_scrcpy_probe(
+    scrcpy: &Path,
+    adb: &Path,
+    args: &[&str],
+    timeout_secs: u64,
+) -> CmdResult<String> {
     let mut cmd = hidden_cmd(scrcpy);
     if let Some(parent) = scrcpy.parent() {
         cmd.current_dir(parent);
@@ -4314,7 +4494,9 @@ fn parse_scrcpy_displays(raw: &str) -> Vec<DisplayInfo> {
         if let Some(rest) = trimmed.strip_prefix("--display-id=") {
             let mut parts = rest.splitn(2, ' ');
             let Some(id_str) = parts.next() else { continue };
-            let Ok(id) = id_str.parse::<u32>() else { continue };
+            let Ok(id) = id_str.parse::<u32>() else {
+                continue;
+            };
             let desc = parts.next().unwrap_or("").trim();
             out.push(DisplayInfo {
                 id,
@@ -4375,10 +4557,7 @@ fn list_v4l2_devices() -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn mob_cameras(
-    state: State<'_, AppState>,
-    serial: String,
-) -> CmdResult<CameraCatalog> {
+pub async fn mob_cameras(state: State<'_, AppState>, serial: String) -> CmdResult<CameraCatalog> {
     let scrcpy = locate_scrcpy(&state)?;
     let adb = locate_adb(&state)?;
     tokio::task::spawn_blocking(move || -> CmdResult<CameraCatalog> {
@@ -4519,7 +4698,11 @@ pub async fn mob_webcam_pro(
             .arg(dest.join(format!("webcam-{}.mkv", now())));
     }
     #[cfg(target_os = "linux")]
-    if let Some(ref sink) = opts.v4l2_sink.as_deref().filter(|s| s.starts_with("/dev/video")) {
+    if let Some(ref sink) = opts
+        .v4l2_sink
+        .as_deref()
+        .filter(|s| s.starts_with("/dev/video"))
+    {
         cmd.arg(format!("--v4l2-sink={sink}"));
     }
 
@@ -4584,7 +4767,10 @@ pub async fn mob_usb_webcam(
         "Native USB Webcam (UVC)",
         "Phone switched to hardware USB webcam mode",
     );
-    Ok("Switched phone to native USB Webcam mode. Select Android Webcam in Discord, Zoom or Meet.".into())
+    Ok(
+        "Switched phone to native USB Webcam mode. Select Android Webcam in Discord, Zoom or Meet."
+            .into(),
+    )
 }
 
 #[tauri::command]
@@ -4705,7 +4891,11 @@ fn save_wifi_device(state: &AppState, endpoint: &str, name: &str) {
         return;
     }
     let ip = ep.split(':').next().unwrap_or(ep).to_string();
-    let label = if name.trim().is_empty() { ep } else { name.trim() };
+    let label = if name.trim().is_empty() {
+        ep
+    } else {
+        name.trim()
+    };
     let _ = state.db.with(|c| {
         c.execute(
             "INSERT INTO mobile_wifi_devices(endpoint, name, ip, last_seen)
@@ -5010,9 +5200,7 @@ pub async fn mob_wifi_qr_start(
                         }
                     }
                 } else if let Some(ref ip) = paired_ip {
-                    if let Some(conn) = services
-                        .iter()
-                        .find(|s| s.kind == "connect" && s.ip == *ip)
+                    if let Some(conn) = services.iter().find(|s| s.kind == "connect" && s.ip == *ip)
                     {
                         if let Ok(out) = run_adb(&adb, &["connect", &conn.endpoint], 10) {
                             let low = out.to_lowercase();
@@ -5138,7 +5326,10 @@ NotificationRecord(0x2 pkg=android user=UserHandle{0} id=2 tag=null key=0|androi
 
     #[test]
     fn validates_sdcard_paths_and_parsers() {
-        assert_eq!(clean_sdcard_path("/sdcard/Download/").unwrap(), "/sdcard/Download");
+        assert_eq!(
+            clean_sdcard_path("/sdcard/Download/").unwrap(),
+            "/sdcard/Download"
+        );
         assert!(clean_sdcard_path("/sdcard/../etc").is_err());
         assert!(clean_sdcard_path("/system/bin").is_err());
         let (tot, used, avail) = parse_df_kb("Filesystem 1K-blocks Used Available Use% Mounted\n/dev/block 120000 80000 40000 67% /data");
@@ -5167,14 +5358,19 @@ NotificationRecord(0x2 pkg=android user=UserHandle{0} id=2 tag=null key=0|androi
         assert_eq!(cams[0].high_speed, vec!["1920x1080 (fps={120})"]);
         assert_eq!(cams[1].facing, "front");
         assert_eq!(cams[1].fps, vec![15, 30]);
-        assert!(is_wifi_serial("adb-RQCX603GDLF-1J38B1._adb-tls-connect._tcp"));
+        assert!(is_wifi_serial(
+            "adb-RQCX603GDLF-1J38B1._adb-tls-connect._tcp"
+        ));
 
         let disp_raw = "    --display-id=0    (1080x2340)\n    --display-id=2    (1920x1080)\n";
         let disps = parse_scrcpy_displays(disp_raw);
         assert_eq!(disps.len(), 2);
         assert_eq!(disps[1].id, 2);
 
-        let vcf = build_vcard(&[PhoneContact { name: "Ada".into(), number: "+5511999".into() }]);
+        let vcf = build_vcard(&[PhoneContact {
+            name: "Ada".into(),
+            number: "+5511999".into(),
+        }]);
         assert!(vcf.contains("FN:Ada") && vcf.contains("TEL;TYPE=CELL:+5511999"));
     }
 

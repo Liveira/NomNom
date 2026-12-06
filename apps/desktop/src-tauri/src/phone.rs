@@ -264,9 +264,10 @@ fn receive(ctx: &Ctx, mut request: Request, query: &str) {
         return;
     }
     let target = rules::free_path(&ctx.dest, &name);
-    let temp = ctx
-        .dest
-        .join(format!(".nomnom-{}.nomnom-part", uuid::Uuid::new_v4().simple()));
+    let temp = ctx.dest.join(format!(
+        ".nomnom-{}.nomnom-part",
+        uuid::Uuid::new_v4().simple()
+    ));
     let result = (|| -> std::io::Result<u64> {
         let mut file = std::fs::File::create(&temp)?;
         let mut reader = request.as_reader().take(rules::MAX_MB * 1024 * 1024);
