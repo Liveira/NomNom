@@ -588,9 +588,7 @@ mod unix_impl {
     }
 
     fn query_x11() -> Option<LinuxForeground> {
-        if std::env::var_os("DISPLAY").is_none() {
-            return None;
-        }
+        std::env::var_os("DISPLAY")?;
         let wid_str = run_bounded("xdotool", &["getactivewindow"], 250)?;
         let wid_trimmed = wid_str.trim();
         let wid = wid_trimmed.parse::<isize>().ok()?;
