@@ -2140,10 +2140,10 @@ pub async fn mob_mic_install_driver(
     #[cfg(not(windows))]
     {
         let _ = (app, state);
-        return Ok(
+        Ok(
             "Linux already creates a native \"NomNom Phone Mic\" via PipeWire / PulseAudio — no extra driver needed."
                 .into(),
-        );
+        )
     }
 
     #[cfg(windows)]
