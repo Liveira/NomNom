@@ -38,6 +38,7 @@ pub struct Entry {
 
 static APPS: Mutex<Option<(Instant, Vec<Entry>)>> = Mutex::new(None);
 static OPENED: Mutex<Option<Instant>> = Mutex::new(None);
+static PENDING_NAV: Mutex<Option<String>> = Mutex::new(None);
 
 fn read_dir_tree(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -263,25 +264,56 @@ pub fn lc_open_path(app: AppHandle, path: String, reveal: bool) -> CmdResult<()>
     }
 }
 
+/// Takes a pending navigation target requested while the main window was cold-starting.
+#[tauri::command]
+pub fn lc_take_pending_nav() -> Option<String> {
+    PENDING_NAV.lock().unwrap().take()
+}
+
 /// Brings the main window to the front on one of its pages.
 #[tauri::command]
-pub fn lc_go(app: AppHandle, page: String) {
-    close(&app);
-    go(&app, &page);
+pub async fn lc_go(app: AppHandle, page: String) {
+    *OPENED.lock().unwrap() = None;
+    if let Some(win) = app.get_webview_window(LABEL) {
+        let _ = win.hide();
+    }
+    go_async(&app, &page).await;
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        if OPENED.lock().unwrap().is_none() {
+            close(&app2);
+        }
+    });
+}
+
+/// Async version of `go`: opens/raises the main window safely off the main thread and navigates.
+pub async fn go_async(app: &AppHandle, page: &str) {
+    *PENDING_NAV.lock().unwrap() = Some(page.to_string());
+    let was_open = crate::windows::ensure_main_open(app).await;
+    if was_open {
+        *PENDING_NAV.lock().unwrap() = None;
+        let _ = app.emit("nav://go", page.to_string());
+    } else {
+        // Backup emission in case main finishes mounting after `lc_take_pending_nav` ran.
+        let app = app.clone();
+        let page = page.to_string();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            let still_pending = PENDING_NAV.lock().unwrap().take();
+            if still_pending.as_deref() == Some(page.as_str()) {
+                let _ = app.emit("nav://go", page);
+            }
+        });
+    }
 }
 
 /// Opens (or raises) the main window on `page`.
 pub fn go(app: &AppHandle, page: &str) {
-    let was_open = app.get_webview_window("main").is_some();
-    crate::windows::open_main(app);
     let app = app.clone();
     let page = page.to_string();
-    // A window that was just made isn't listening yet.
     tauri::async_runtime::spawn(async move {
-        if !was_open {
-            tokio::time::sleep(Duration::from_millis(900)).await;
-        }
-        let _ = app.emit("nav://go", page);
+        go_async(&app, &page).await;
     });
 }
 
@@ -292,8 +324,17 @@ pub fn close(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn lc_close(app: AppHandle) {
-    close(&app);
+pub async fn lc_close(app: AppHandle) {
+    *OPENED.lock().unwrap() = None;
+    if let Some(win) = app.get_webview_window(LABEL) {
+        let _ = win.hide();
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        if OPENED.lock().unwrap().is_none() {
+            close(&app);
+        }
+    });
 }
 
 /// The page calls this once it has drawn, so the window never shows empty.
@@ -347,9 +388,24 @@ pub fn toggle(app: &AppHandle) {
                 let watched = win.clone();
                 win.on_window_event(move |event| {
                     if let WindowEvent::Focused(false) = event {
-                        let opened = OPENED.lock().unwrap().map(|t| t.elapsed());
-                        if opened.is_some_and(|e| e > Duration::from_millis(700)) {
-                            let _ = watched.destroy();
+                        let should_close = {
+                            let mut guard = OPENED.lock().unwrap();
+                            if guard.is_some_and(|t| t.elapsed() > Duration::from_millis(700)) {
+                                *guard = None;
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if should_close {
+                            let _ = watched.hide();
+                            let to_close = watched.clone();
+                            tauri::async_runtime::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(60)).await;
+                                if OPENED.lock().unwrap().is_none() {
+                                    let _ = to_close.destroy();
+                                }
+                            });
                         }
                     }
                 });

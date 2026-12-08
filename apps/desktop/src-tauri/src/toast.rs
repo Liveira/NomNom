@@ -153,9 +153,8 @@ pub fn toast_layout(app: AppHandle, height: f64) {
 
 /// A card was clicked: open NomNom on the page it is about.
 #[tauri::command]
-pub fn toast_open(app: AppHandle, action: String) {
-    crate::windows::open_main(&app);
-    let _ = app.emit("nav://go", action);
+pub async fn toast_open(app: AppHandle, action: String) {
+    crate::launcher::go_async(&app, &action).await;
 }
 
 /// Shows an example, so the person can see how notifications look (Settings).

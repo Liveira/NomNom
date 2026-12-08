@@ -1188,18 +1188,36 @@ fn capture_context(app: &AppHandle) -> RawContext {
 
 // ---- Window open / close / placement ---------------------------------------------------------------
 
-pub fn close(app: &AppHandle) {
+/// Hides the wheel immediately (0 ms visual feedback) and destroys its WebView off the calling
+/// IPC / WNDPROC thread after `delay_ms`, so WebView2 COM callbacks finish cleanly and never race
+/// with opening the main window.
+fn destroy_deferred(app: &AppHandle, delay_ms: u64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        if SESSION.lock().unwrap().is_none() {
+            if let Some(win) = app.get_webview_window(LABEL) {
+                let _ = win.destroy();
+            }
+        }
+    });
+}
+
+fn hide_now(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(LABEL) {
-        let _ = win.destroy();
+        let _ = win.hide();
     }
-    *SESSION.lock().unwrap() = None;
 }
 
 /// Global shortcut entry point: opens the context-aware wheel at the pointer, or closes it.
 pub fn toggle(app: &AppHandle) {
     if app.get_webview_window(LABEL).is_some() {
-        close(app);
-        return;
+        let active = SESSION.lock().unwrap().take().is_some();
+        if active {
+            hide_now(app);
+            destroy_deferred(app, 40);
+            return;
+        }
     }
     if !app.state::<AppState>().settings.get().shortcuts.wheel_on {
         return;
@@ -1237,6 +1255,12 @@ pub fn toggle(app: &AppHandle) {
         #[cfg(not(target_os = "linux"))]
         let see_through = true;
 
+        // Clear any hidden wheel window still waiting for deferred destroy before creating a new one.
+        if let Some(stale) = app.get_webview_window(LABEL) {
+            let _ = stale.destroy();
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+
         let built =
             WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("panel.html?kind=wheel".into()))
                 .title("NomNom tool wheel")
@@ -1255,15 +1279,26 @@ pub fn toggle(app: &AppHandle) {
                 let watched = win.clone();
                 win.on_window_event(move |event| {
                     if let WindowEvent::Focused(false) = event {
-                        let elapsed = SESSION
-                            .lock()
-                            .unwrap()
-                            .as_ref()
-                            .and_then(|s| s.shown_at)
-                            .map(|t| t.elapsed());
-                        if elapsed.is_some_and(|e| e > BLUR_GRACE) {
-                            let _ = watched.destroy();
-                            *SESSION.lock().unwrap() = None;
+                        let should_close = {
+                            let mut guard = SESSION.lock().unwrap();
+                            let elapsed =
+                                guard.as_ref().and_then(|s| s.shown_at).map(|t| t.elapsed());
+                            if elapsed.is_some_and(|e| e > BLUR_GRACE) {
+                                *guard = None;
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if should_close {
+                            let _ = watched.hide();
+                            let to_close = watched.clone();
+                            tauri::async_runtime::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(60)).await;
+                                if SESSION.lock().unwrap().is_none() {
+                                    let _ = to_close.destroy();
+                                }
+                            });
                         }
                     }
                 });
@@ -1308,11 +1343,11 @@ fn place_at_cursor(app: &AppHandle, win: &WebviewWindow) {
 
 // ---- Contextual action dispatch --------------------------------------------------------------------
 
-fn store_handoff_and_go(app: &AppHandle, handoff: WheelHandoff) {
+async fn store_handoff_and_go(app: &AppHandle, handoff: WheelHandoff) {
     let target = handoff.target.clone();
     *HANDOFF.lock().unwrap() = Some(handoff);
     let was_open = app.get_webview_window("main").is_some();
-    crate::launcher::go(app, &target);
+    crate::launcher::go_async(app, &target).await;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if !was_open {
@@ -1343,8 +1378,10 @@ pub fn wh_ready(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn wh_close(app: AppHandle) {
-    close(&app);
+pub async fn wh_close(app: AppHandle) {
+    *SESSION.lock().unwrap() = None;
+    hide_now(&app);
+    destroy_deferred(&app, 60);
 }
 
 #[tauri::command]
@@ -1358,14 +1395,16 @@ pub fn wh_take_handoff(target: String) -> Option<WheelHandoff> {
 }
 
 #[tauri::command]
-pub fn wh_run(app: AppHandle, action: String) {
+pub async fn wh_run(app: AppHandle, action: String) {
+    // Atomically clear SESSION first so the blur handler cannot race to destroy the wheel
+    // while we hand off focus to the main window or another tool.
     let raw = SESSION
         .lock()
         .unwrap()
-        .as_ref()
-        .map(|s| s.raw.clone())
+        .take()
+        .map(|s| s.raw)
         .unwrap_or_default();
-    close(&app);
+    hide_now(&app);
 
     let active_text = raw
         .selected_text
@@ -1378,8 +1417,9 @@ pub fn wh_run(app: AppHandle, action: String) {
     };
 
     match action.as_str() {
-        // Screen-capture actions wait briefly so DWM clears the wheel overlay before freezing screen.
+        // Screen-capture actions wait briefly so DWM clears the hidden wheel before freezing screen.
         "screenshot" => {
+            destroy_deferred(&app, 60);
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(120)).await;
@@ -1387,6 +1427,7 @@ pub fn wh_run(app: AppHandle, action: String) {
             });
         }
         "ocr" => {
+            destroy_deferred(&app, 60);
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(120)).await;
@@ -1394,6 +1435,7 @@ pub fn wh_run(app: AppHandle, action: String) {
             });
         }
         "pick_color" => {
+            destroy_deferred(&app, 60);
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(120)).await;
@@ -1401,6 +1443,7 @@ pub fn wh_run(app: AppHandle, action: String) {
             });
         }
         "record" => {
+            destroy_deferred(&app, 60);
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(120)).await;
@@ -1408,22 +1451,34 @@ pub fn wh_run(app: AppHandle, action: String) {
             });
         }
         "clipboard" => {
-            crate::clipboard::open_popup_for(&app, raw.source_hwnd);
+            let enabled = app.state::<AppState>().settings.get().clipboard.enabled;
+            if enabled {
+                destroy_deferred(&app, 60);
+                crate::clipboard::open_popup_for(&app, raw.source_hwnd);
+            } else {
+                crate::launcher::go_async(&app, "clipboard").await;
+                destroy_deferred(&app, 80);
+            }
         }
         "translate_popup" => {
             if let Some(text) = active_text {
+                destroy_deferred(&app, 60);
                 crate::translate::popup_with_text(&app, text, raw.source_hwnd);
             } else {
-                crate::launcher::go(&app, "text");
+                crate::launcher::go_async(&app, "text").await;
+                destroy_deferred(&app, 80);
             }
         }
         "translate_replace" => {
             if let Some(text) = raw.selected_text {
+                destroy_deferred(&app, 60);
                 crate::translate::replace_with_text(&app, text, raw.source_hwnd);
             } else if let Some(text) = raw.clipboard_text {
+                destroy_deferred(&app, 60);
                 crate::translate::popup_with_text(&app, text, raw.source_hwnd);
             } else {
-                crate::launcher::go(&app, "text");
+                crate::launcher::go_async(&app, "text").await;
+                destroy_deferred(&app, 80);
             }
         }
         "quick_download" => {
@@ -1431,24 +1486,30 @@ pub fn wh_run(app: AppHandle, action: String) {
                 .filter(|t| url_check::check_clipboard(t).is_ok())
                 .unwrap_or_default();
             if url.is_empty() {
-                crate::launcher::go(&app, "downloads");
+                crate::launcher::go_async(&app, "downloads").await;
+                destroy_deferred(&app, 80);
             } else {
+                destroy_deferred(&app, 60);
                 crate::quick::trigger_with_url(&app, url);
             }
         }
         "pin_top" => {
+            destroy_deferred(&app, 60);
             crate::mini::pin_hwnd(&app, raw.source_hwnd);
         }
         "paste_plain" => {
+            destroy_deferred(&app, 60);
             crate::mini::paste_plain_into(&app, raw.source_hwnd);
         }
         "clean_link" => {
+            destroy_deferred(&app, 60);
             let candidate = active_text.filter(|t| links::clean(t).is_some());
             crate::mini::clean_text(&app, candidate);
         }
         "file_convert" => {
             let paths: Vec<PathBuf> = active_files.into_iter().map(PathBuf::from).collect();
-            crate::filetools::open_with_files(&app, paths);
+            crate::filetools::open_with_files_async(&app, paths).await;
+            destroy_deferred(&app, 80);
         }
         "zip_archive" => {
             let info = analyze_files(&active_files);
@@ -1465,10 +1526,13 @@ pub fn wh_run(app: AppHandle, action: String) {
                     text: None,
                     paths: active_files,
                 },
-            );
+            )
+            .await;
+            destroy_deferred(&app, 80);
         }
         "quick_note" => {
             if let Some(text) = raw.selected_text {
+                destroy_deferred(&app, 60);
                 match crate::notes::quick_save(&app, &text) {
                     Ok(_) => {
                         let lang = lang_of(&app.state::<AppState>().settings.get());
@@ -1491,7 +1555,8 @@ pub fn wh_run(app: AppHandle, action: String) {
                     }
                 }
             } else {
-                crate::launcher::go(&app, "notes");
+                crate::launcher::go_async(&app, "notes").await;
+                destroy_deferred(&app, 80);
             }
         }
         "qr_code" => {
@@ -1503,7 +1568,9 @@ pub fn wh_run(app: AppHandle, action: String) {
                     text: active_text,
                     paths: Vec::new(),
                 },
-            );
+            )
+            .await;
+            destroy_deferred(&app, 80);
         }
         "text_toolbox" => {
             let tab = active_text
@@ -1517,19 +1584,25 @@ pub fn wh_run(app: AppHandle, action: String) {
                     text: active_text,
                     paths: Vec::new(),
                 },
-            );
+            )
+            .await;
+            destroy_deferred(&app, 80);
         }
         "launcher" => {
+            destroy_deferred(&app, 60);
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(60)).await;
+                tokio::time::sleep(Duration::from_millis(80)).await;
                 crate::launcher::toggle(&app);
             });
         }
         "open_app" => {
-            crate::windows::open_main(&app);
+            let _ = crate::windows::ensure_main_open(&app).await;
+            destroy_deferred(&app, 80);
         }
-        _ => {}
+        _ => {
+            destroy_deferred(&app, 60);
+        }
     }
 }
 
@@ -1664,5 +1737,20 @@ mod tests {
         assert!(item(&payload, "screenshot").highlighted);
         assert!(item(&payload, "pick_color").highlighted);
         assert!(item(&payload, "clipboard").highlighted);
+    }
+
+    #[test]
+    fn handoff_is_consumed_only_by_matching_target() {
+        *HANDOFF.lock().unwrap() = Some(WheelHandoff {
+            target: "archives".into(),
+            mode: Some("open".into()),
+            text: None,
+            paths: vec![r"C:\test.zip".into()],
+        });
+        assert!(wh_take_handoff("qr".into()).is_none());
+        let taken = wh_take_handoff("archives".into()).unwrap();
+        assert_eq!(taken.mode.as_deref(), Some("open"));
+        assert_eq!(taken.paths, vec![r"C:\test.zip"]);
+        assert!(wh_take_handoff("archives".into()).is_none());
     }
 }

@@ -7,7 +7,7 @@ import Shell from './app/Shell.svelte';
 import { app } from './app/state.svelte';
 import { i18n } from './lib/i18n/index.svelte';
 import { listen } from '@tauri-apps/api/event';
-import { ipc, onBrowserOpen, onStorageInbox, onTasks, stIpc } from './lib/ipc';
+import { ipc, launcherIpc, onBrowserOpen, onStorageInbox, onTasks, stIpc } from './lib/ipc';
 import { downloads } from './modules/downloads/store.svelte';
 
 async function start() {
@@ -17,6 +17,8 @@ async function start() {
   await onTasks((batch) => app.mergeTasks(batch));
   void downloads.start();
   await listen<string>('nav://go', (e) => app.go(e.payload));
+  const pendingPage = await launcherIpc.takePendingNav().catch(() => null);
+  if (pendingPage) app.go(pendingPage);
   await onBrowserOpen((url) => {
     downloads.pendingUrl = url;
     app.go('downloads');

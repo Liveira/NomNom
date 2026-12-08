@@ -178,7 +178,7 @@ pub fn ft_cancel(state: State<'_, AppState>) {
 }
 
 /// Queues `paths` in File Tools' inbox and opens the File Tools page inside NomNom.
-pub fn open_with_files(app: &AppHandle, paths: Vec<PathBuf>) {
+pub async fn open_with_files_async(app: &AppHandle, paths: Vec<PathBuf>) {
     let valid: Vec<PathBuf> = paths
         .into_iter()
         .filter(|p| p.is_absolute() && p.is_file())
@@ -189,7 +189,7 @@ pub fn open_with_files(app: &AppHandle, paths: Vec<PathBuf>) {
         state.filetools.inbox.lock().unwrap().extend(valid);
     }
     let was_open = app.get_webview_window("main").is_some();
-    crate::launcher::go(app, "filetools");
+    crate::launcher::go_async(app, "filetools").await;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if !was_open {

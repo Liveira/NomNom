@@ -580,6 +580,7 @@ export const launcherIpc = {
   open: (path: string) => invoke<void>('lc_open', { path }),
   openPath: (path: string, reveal: boolean) => invoke<void>('lc_open_path', { path, reveal }),
   go: (page: string) => invoke<void>('lc_go', { page }),
+  takePendingNav: () => invoke<string | null>('lc_take_pending_nav'),
   close: () => invoke<void>('lc_close'),
   ready: () => invoke<void>('lc_ready'),
 };

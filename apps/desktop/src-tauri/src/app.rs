@@ -268,6 +268,7 @@ pub fn run() {
             launcher::lc_open,
             launcher::lc_open_path,
             launcher::lc_go,
+            launcher::lc_take_pending_nav,
             launcher::lc_close,
             launcher::lc_ready,
             wheel::wh_context,
@@ -520,7 +521,7 @@ pub fn run() {
             } else if wants_quick(&args) {
                 quick::trigger(app.handle());
             } else if !background {
-                windows::open_main(app.handle());
+                windows::open_main_at_startup(app.handle());
             }
             Ok(())
         })
