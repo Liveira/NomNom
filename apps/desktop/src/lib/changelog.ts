@@ -34,9 +34,84 @@ export function pickText(text: LocalizedText, lang: Lang): string {
 /** Complete, chronological release history for NomNom (newest first). */
 export const RELEASES: ReleaseNote[] = [
   {
+    version: '0.8.0',
+    date: '2026-12-07',
+    latest: true,
+    codename: {
+      en: 'Context-Aware Radial Tool Wheel & Virtual Microphone Bridge',
+      pt: 'Roda Contextual de Ferramentas e Ponte de Microfone Virtual',
+      es: 'Rueda Contextual de Herramientas y Puente de Micrófono Virtual',
+    },
+    summary: {
+      en: 'Introduces the global Context-Aware Radial Tool Wheel (Alt+Q) for both Windows and Linux with automatic selection, file, link and clipboard detection, plus the Virtual Microphone Bridge in Mobile Manager routing 48 kHz phone audio directly to VB-Cable on Windows or PipeWire/PulseAudio on Linux.',
+      pt: 'Introduz a Roda Contextual de Ferramentas global (Alt+Q) para Windows e Linux com detecção automática de seleção, arquivos, links e área de transferência, além da Ponte de Microfone Virtual no Mobile Manager enviando áudio 48 kHz do celular direto para o VB-Cable no Windows ou PipeWire/PulseAudio no Linux.',
+      es: 'Introduce la Rueda Contextual de Herramientas global (Alt+Q) para Windows y Linux con detección automática de selección, archivos, enlaces y portapapeles, además del Puente de Micrófono Virtual en Mobile Manager enviando audio de 48 kHz del móvil directo a VB-Cable en Windows o PipeWire/PulseAudio en Linux.',
+    },
+    highlights: [
+      { en: 'Master Radial Tool Wheel (Alt+Q) on Windows & Linux', pt: 'Roda Radial de Ferramentas (Alt+Q) no Windows e Linux', es: 'Rueda Radial de Herramientas (Alt+Q) en Windows y Linux' },
+      { en: 'Automatic context highlighting for text, files, links & images', pt: 'Destaque automático para texto, arquivos, links e imagens', es: 'Resaltado automático para texto, archivos, enlaces e imágenes' },
+      { en: 'Phone Virtual Microphone driver bridge (VB-Cable & PipeWire)', pt: 'Microfone virtual do celular em driver real (VB-Cable e PipeWire)', es: 'Micrófono virtual del móvil en controlador real (VB-Cable y PipeWire)' },
+      { en: 'Direct contextual handoffs to ZIP, File Tools, QR, Notes & Text Tools', pt: 'Envio direto do contexto para ZIP, Conversor, QR, Notas e Texto', es: 'Envío directo del contexto a ZIP, Conversor, QR, Notas y Texto' },
+    ],
+    changes: [
+      {
+        kind: 'added',
+        title: { en: 'Context-Aware Radial Tool Wheel (Alt+Q)', pt: 'Roda Contextual de Ferramentas (Alt+Q)', es: 'Rueda Contextual de Herramientas (Alt+Q)' },
+        detail: {
+          en: 'Press one global shortcut anywhere to open a two-ring wheel centered at the pointer with all 16 out-of-app tools always visible in fixed slots, plus quick access to Ctrl+K Search and Open NomNom. Highlighted tools match what you selected or copied and can also be triggered with keys 1–9 or Enter.',
+          pt: 'Pressione um único atalho global em qualquer lugar para abrir uma roda de dois anéis centralizada no cursor com todas as 16 ferramentas rápidas sempre visíveis em posições fixas, além de acesso rápido à busca Ctrl+K e ao NomNom. Os itens destacados combinam com sua seleção ou cópia e podem ser disparados pelas teclas 1–9 ou Enter.',
+          es: 'Pulsa un único atajo global en cualquier sitio para abrir una rueda de dos anillos centrada en el cursor con las 16 herramientas rápidas siempre visibles en posiciones fijas, además de búsqueda Ctrl+K y abrir NomNom. Los elementos destacados coinciden con tu selección y se activan también con las teclas 1–9 o Enter.',
+        },
+        toolId: 'settings',
+        toolLabel: 'Settings',
+      },
+      {
+        kind: 'added',
+        title: { en: 'Universal context detection & direct handoffs (Windows + Linux)', pt: 'Detecção universal de contexto e handoff direto (Windows + Linux)', es: 'Detección universal de contexto y transferencia directa (Windows + Linux)' },
+        detail: {
+          en: 'Detects selected text, media links, tracking links, JSON, color codes, Base64, timestamps, selected files/folders/ZIPs, clipboard images, pinned windows and active recordings across Windows (Win32 CF_HDROP with terminal SIGINT protection) and Linux (Wayland wl-paste, Hyprland, Sway/i3 and X11 xclip/xdotool/xprop), then pre-fills File Tools, ZIP, QR, Text Toolbox, Quick Download, Translator or Notes directly.',
+          pt: 'Detecta texto selecionado, links de mídia, links com rastreio, JSON, cores, Base64, timestamps, arquivos/pastas/ZIPs selecionados, imagens copiadas, janelas fixadas e gravações ativas no Windows (Win32 CF_HDROP com proteção contra SIGINT em terminais) e no Linux (Wayland wl-paste, Hyprland, Sway/i3 e X11 xclip/xdotool/xprop), pré-preenchendo direto o Conversor, ZIP, QR, Ferramentas de Texto, Download Rápido, Tradutor ou Notas.',
+          es: 'Detecta texto seleccionado, enlaces multimedia, enlaces con rastreo, JSON, colores, Base64, marcas de tiempo, archivos/carpetas/ZIPs, imágenes copiadas, ventanas fijadas y grabaciones activas en Windows (Win32 CF_HDROP con protección SIGINT en terminales) y Linux (Wayland wl-paste, Hyprland, Sway/i3 y X11 xclip/xdotool/xprop), rellenando directamente Archivos, ZIP, QR, Texto, Descarga Rápida, Traductor o Notas.',
+        },
+        toolId: 'mini',
+        toolLabel: 'Mini tools',
+      },
+      {
+        kind: 'added',
+        title: { en: 'Virtual Microphone Bridge & Mic Studio', pt: 'Ponte de Microfone Virtual e Estúdio de Mic', es: 'Puente de Micrófono Virtual y Estudio de Mic' },
+        detail: {
+          en: 'Streams 48 kHz stereo PCM audio from your Android phone over USB or Wi-Fi directly into a virtual microphone driver without changing PC speakers: native WASAPI float32 jitter ring buffer for VB-Cable (with 1-click official VB-Cable installer) on Windows, and native PipeWire/PulseAudio virtual microphone creation on Linux.',
+          pt: 'Transmite áudio PCM estéreo 48 kHz do celular Android via USB ou Wi-Fi direto para um driver de microfone virtual sem mudar os alto-falantes do PC: ring buffer WASAPI float32 nativo para VB-Cable (com instalador oficial em 1 clique) no Windows, e microfone virtual nativo PipeWire/PulseAudio no Linux.',
+          es: 'Transmite audio PCM estéreo de 48 kHz desde tu móvil Android por USB o Wi-Fi directo a un controlador de micrófono virtual sin cambiar los altavoces del PC: búfer WASAPI float32 nativo para VB-Cable (con instalador oficial en 1 clic) en Windows, y micrófono virtual nativo PipeWire/PulseAudio en Linux.',
+        },
+        toolId: 'mobile',
+        toolLabel: 'Mobile Manager',
+      },
+      {
+        kind: 'improved',
+        title: { en: 'Natural full-range phone mic audio & live DSP controls', pt: 'Áudio natural de alcance completo e controles DSP ao vivo', es: 'Audio natural de rango completo y controles DSP en vivo' },
+        detail: {
+          en: 'Defaults Android capture to full-range mic with optional far-field camcorder mode, removes choppy packet drops with a float32 jitter buffer, and adds real-time VU metering, gain boost, noise gate, mute and headphone monitoring.',
+          pt: 'Usa o microfone completo do Android por padrão com modo câmera para captação à distância, elimina cortes com buffer anti-jitter float32 e adiciona medidor VU ao vivo, ganho, noise gate, mudo e monitoramento nos fones.',
+          es: 'Usa el micrófono completo de Android por defecto con modo cámara para captación a distancia, elimina cortes con búfer anti-jitter float32 y añade medidor VU en vivo, ganancia, puerta de ruido, silencio y monitoreo en auriculares.',
+        },
+        toolId: 'mobile',
+        toolLabel: 'Mobile Manager',
+      },
+      {
+        kind: 'improved',
+        title: { en: 'Native Linux wheel actions (pin window, plain paste & color picker)', pt: 'Ações nativas da roda no Linux (fixar janela, colar simples e conta-gotas)', es: 'Acciones nativas de la rueda en Linux (fijar ventana, pegar simple y selector de color)' },
+        detail: {
+          en: 'Adds Linux window pinning via Hyprland, Sway/i3 and X11 wmctrl, plain-text clipboard stripping (with X11 xdotool paste), color picking via hyprpicker/xcolor/grabc, and an opaque framed panel style for Wayland/WebKitGTK.',
+          pt: 'Adiciona fixação de janela no Linux via Hyprland, Sway/i3 e wmctrl no X11, remoção de formatação ao colar (com colagem automática via xdotool no X11), conta-gotas via hyprpicker/xcolor/grabc e moldura opaca dedicada para Wayland/WebKitGTK.',
+          es: 'Añade fijado de ventanas en Linux mediante Hyprland, Sway/i3 y wmctrl en X11, limpieza de formato al pegar (con pegado vía xdotool en X11), selector de color con hyprpicker/xcolor/grabc y estilo opaco dedicado para Wayland/WebKitGTK.',
+        },
+      },
+    ],
+  },
+  {
     version: '0.7.1',
     date: '2026-11-25',
-    latest: true,
     codename: {
       en: 'Patch Notes, Tool Sets, Complete Guide & Responsive Polish',
       pt: 'Patch Notes, Conjuntos de Ferramentas, Guia Completo e Menu Responsivo',
